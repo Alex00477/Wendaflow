@@ -52,6 +52,27 @@ test('the Pi extension registers each provider it receives through the environme
   assert.equal(registered[0][1].models[0].id, 'm');
 });
 
+test('Pi providers can use Bearer auth for Anthropic-compatible local gateways', async () => {
+  const providers = piProvidersFromProfiles([
+    { id: 'ccswitch-claude', format: 'anthropic', authMode: 'bearer', endpoint: 'http://127.0.0.1:15721/claude-desktop', model: 'ccs-claude-sonnet', apiKey: 'gateway-token' },
+  ]);
+  assert.equal(providers[0].authHeader, false);
+  assert.equal(providers[0].apiKey, undefined);
+  assert.equal(providers[0].headers.Authorization, 'Bearer gateway-token');
+  const registered = [];
+  const previous = process.env.WENDAFLOW_PI_PROVIDERS;
+  process.env.WENDAFLOW_PI_PROVIDERS = JSON.stringify(providers);
+  try { wendaflowModels({ registerProvider: (...args) => registered.push(args) }); }
+  finally { if (previous === undefined) delete process.env.WENDAFLOW_PI_PROVIDERS; else process.env.WENDAFLOW_PI_PROVIDERS = previous; }
+  const provider = registered[0][0];
+  assert.equal(provider.id, 'wendaflow-ccswitch-claude');
+  assert.equal(provider.getModels()[0].provider, provider.id);
+  assert.equal(provider.getModels()[0].baseUrl, 'http://127.0.0.1:15721/claude-desktop');
+  const resolved = await provider.auth.apiKey.resolve({});
+  assert.equal(resolved.auth.apiKey, undefined);
+  assert.equal(resolved.auth.headers.Authorization, 'Bearer gateway-token');
+});
+
 test('model facts come from the Pi catalog when it knows the model, else from the model family', () => {
   const catalog = [{ id: 'deepseek-flash', contextWindow: 1000000, maxTokens: 384000, reasoning: true, input: ['text', 'image'], cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0 } }];
   const known = modelFacts('DeepSeek-Flash', 'openai-compatible', catalog);

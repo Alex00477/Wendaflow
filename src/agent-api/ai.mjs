@@ -16,7 +16,8 @@ function fromObject(spec) {
   const format = String(spec.format || 'openai-compatible');
   if (format === 'ollama' || spec.kind === 'local') return { kind: 'local', name: spec.name || 'Ollama', endpoint: safeEndpoint(spec.endpoint || DEFAULT_LOCAL.endpoint), model: String(spec.model || DEFAULT_LOCAL.model), chatOptions: spec.chatOptions || {} };
   if (!spec.model) throw new Error('模型配置缺少 model');
-  return { kind: 'cloud', name: spec.name || format, format, endpoint: safeEndpoint(spec.endpoint), model: String(spec.model), apiKey: String(spec.apiKey || ''), chatOptions: spec.chatOptions || {} };
+  const managedProvider = ['ccswitch-codex', 'ccswitch-claude'].includes(spec.managedProvider) ? spec.managedProvider : '';
+  return { kind: 'cloud', name: spec.name || format, format, endpoint: safeEndpoint(spec.endpoint), model: String(spec.model), apiKey: String(spec.apiKey || ''), authMode: spec.authMode === 'bearer' ? 'bearer' : 'api-key', managedProvider, chatOptions: spec.chatOptions || {} };
 }
 
 function envProfile(env) {
@@ -52,6 +53,6 @@ export function normalizeChatOptions(options = {}) {
 export function complete(profile, messages, { onToken = () => {}, onThinking, signal, streamers = { streamCloud, streamOllama } } = {}) {
   const chatOptions = normalizeChatOptions(profile.chatOptions);
   if (profile.kind === 'local') return streamers.streamOllama({ endpoint: profile.endpoint, model: profile.model, messages, chatOptions, signal, onToken, onThinking });
-  if (!profile.apiKey) throw new Error(`尚未填写 ${profile.name} 的 API 密钥`);
-  return streamers.streamCloud({ ...profile, useLocalProxy: false, messages, chatOptions, signal, onToken, onThinking });
+  if (!profile.apiKey && !profile.managedProvider) throw new Error(`尚未填写 ${profile.name} 的 API 密钥`);
+  return streamers.streamCloud({ ...profile, useLocalProxy: !!profile.managedProvider, messages, chatOptions, signal, onToken, onThinking });
 }

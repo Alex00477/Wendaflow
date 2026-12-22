@@ -76,6 +76,46 @@ Cursor（`~/.cursor/mcp.json`）的写法和上面的 `.mcp.json` 相同。
 
 AI 回答的上下文和手动提问完全一致（复用 `src/modelGateway.js`）：会包含整条祖先链、所有额外父节点的分支，以及引用的节点。
 
+轮次记录工具 append_turn 会把用户问题与助手完整回答放进同一个节点；同一 conversationId / turnId 的重试只会返回原节点。后续轮次默认连接到该对话最近节点，也可指定 parentNodeId 回到旧节点分支。传入的 Markdown、Mermaid 和 SVG 源码会原样保存在节点内容中，每条消息上限 200000 字符，超限会报错而不会截断。
+
+### Claude Desktop：每轮对话写入一张图
+
+在 Windows 上，Claude Desktop MCP 配置文件是 %APPDATA%\Claude\claude_desktop_config.json。若文件已有 mcpServers，请合并条目，保留其他服务器配置。示例：
+
+~~~json
+{
+  "mcpServers": {
+    "wendaflow": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": ["D:\\aitool\\Wendaflow\\scripts\\wendaflow-mcp.mjs"]
+    }
+  }
+}
+~~~
+
+先启动 Wendaflow：
+
+~~~powershell
+cd D:\aitool\Wendaflow
+npm run app
+~~~
+
+重启 Claude Desktop，并在输入框的连接器/工具列表确认 wendaflow 已连接。每段 Claude Desktop 对话建议使用单独的 Wendaflow 画布。把下面提示词加到该 Claude Desktop 对话的项目指令中：
+
+~~~text
+本对话要把每轮问答同步到 Wendaflow。开始时调用 Wendaflow status；如果没有当前画布，就调用 create_canvas 创建一张，并在本对话后续一直使用返回的 canvasId。
+
+每次回答用户的新一轮消息时，在发送最终回答之前，必须调用一次 append_turn。一个 append_turn 对应一个节点，userMessage 放本轮用户的完整原文，assistantMessage 放你准备发送给用户的完整最终答复。调用成功后，再把完全相同的 assistantMessage 作为最终答复发出。
+
+conversationId 在本对话第一次调用时生成一个简短且唯一的字符串，之后始终复用。turnId 从 turn-1 开始，后续按 append_turn 返回的 sequence 递增。工具调用重试时，必须复用同一个 conversationId、turnId 和原始内容，不能为重试生成新 turnId。不要调用 ask 来代替 append_turn，因为 ask 会另行调用模型。
+
+图表必须包含在 assistantMessage 的 Markdown 正文中。若你在 Claude Desktop 中制作了 Artifact，请把图表源码也放进回答，不要只写“见上方 Artifact”。为了让 Wendaflow 当前的 SVG 渲染器能显示，请优先把完整 SVG 放进 svg 代码块；也可直接输出完整的独立 SVG。不要删减或改写源码。Mermaid 源码也会原样保存，但若要保证图形预览，请使用 SVG。
+
+默认把新节点接在本 conversationId 最近一次 append_turn 创建的节点后面。如果用户明确要求从更早的轮次分支，先用 get_canvas 找到那一轮节点，再把它的 id 作为 parentNodeId 传给 append_turn。工具失败时不要声称已同步成功；用相同 turnId 重试。
+~~~
+
+append_turn 只保存 Claude Desktop 实际传给工具的文本。MCP 不会自动读取 Claude Desktop 的隐藏 Artifact 对象或会话记录；因此提示词要求把 Mermaid/SVG 源码也包含在 assistantMessage 中。工具本身会完整保存传入的源码，不会将图表文本转成占位符或截断。若 Claude Desktop 没有执行工具调用，画布不会自动出现该轮；项目提示词负责要求它每轮调用，Claude Desktop 的工具权限设置也必须允许 Wendaflow。
+
 ## 4. CLI
 
 ```bash

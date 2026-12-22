@@ -103,7 +103,7 @@ export function useDebatePlugin(app) {
       patch({ status: 'failed', content: msg, error: msg });
       return { ok: false, content: '' };
     }
-    if (profile && !profile.apiKey) {
+    if (profile && !profile.apiKey && !profile.managedProvider) {
       const msg = tr('模型未配置，请在设置中检查模型列表。', 'Model is not configured. Check your model settings.');
       patch({ status: 'failed', content: msg, error: msg });
       return { ok: false, content: '' };

@@ -7,9 +7,10 @@ export function normalizeWdf(payload) {
   const nodes = payload.nodes.map(n => {
     if (!n || typeof n.id !== 'string' || !n.id || ids.has(n.id) || !Number.isFinite(n.x) || !Number.isFinite(n.y)) throw new Error('Invalid or duplicate node');
     ids.add(n.id);
-    for(const key of ['tags','requestHistory','contextExclusions','contextRelations'])if(n[key]!=null && !Array.isArray(n[key]))throw new Error('Invalid node array: '+key);
+    for(const key of ['tags','requestHistory','contextExclusions','contextRelations','contextCompactions'])if(n[key]!=null && !Array.isArray(n[key]))throw new Error('Invalid node array: '+key);
     if(n.tags && !n.tags.every(tag=>typeof tag==='string'))throw new Error('Invalid tags');
     if(n.attachments!=null && !Array.isArray(n.attachments))throw new Error('Invalid attachments');
+    for(const item of n.contextCompactions||[])if(!item || typeof item.sourceHash!=='string' || typeof item.modelKey!=='string' || typeof item.text!=='string')throw new Error('Invalid context compaction');
     for(const a of n.attachments||[])if(!a || ['dataUrl','text','name','type'].some(key=>a[key]!=null && typeof a[key]!=='string'))throw new Error('Invalid attachment');
     if(n.execution!=null && (typeof n.execution!=='object' || (n.execution.events!=null && !Array.isArray(n.execution.events))))throw new Error('Invalid action execution');
 

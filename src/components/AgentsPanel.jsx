@@ -78,6 +78,7 @@ export function AgentsPanel({
     cursor: tr("Grok Build / Cursor 命令行（自动检测 grok / cursor-agent / agent），支持多模型与自主编码。", "Grok Build / Cursor CLI (auto-detects grok, cursor-agent, or agent) for multi-model agentic coding."),
     codex: tr("OpenAI 的 Codex 命令行。", "OpenAI's Codex command line."),
     claude: tr("Anthropic 的 Claude Code 命令行。", "Anthropic's Claude Code command line."),
+    "claude-desktop": tr("CCSwitch 管理模型列表、供应商路由和密钥。Wendaflow 会使用这些模型 ID 发送请求。", "CCSwitch manages the model list, provider routing, and keys. Wendaflow sends requests using these model IDs."),
     deepseek: tr("DeepSeek Harness，需要 DeepSeek API 密钥。", "DeepSeek Harness; needs a DeepSeek API key."),
   };
 
@@ -269,6 +270,29 @@ export function AgentsPanel({
         </Field>
         <Field label={tr("最大轮数", "Maximum turns")} span>
           <Input type="number" min="1" max="200" value={o.maxTurns} onChange={(e) => update({ maxTurns: e.target.value })} placeholder={tr("不限制", "No limit")} />
+        </Field>
+      </Fields>
+    ),
+    "claude-desktop": (o, update) => (
+      <Fields>
+        <Field label={tr("模型", "Model")} span>
+          <Select value={o.model || ""} onChange={(e) => update({ model: e.target.value })}>
+            <option value="">{tr("使用默认模型", "Use default model")}</option>
+            {(agentModels?.["claude-desktop"]?.models || []).map((model) => (
+              <option key={model.id} value={model.id}>{model.label && model.label !== model.id ? `${model.label} (${model.id})` : model.id}</option>
+            ))}
+          </Select>
+          <Button onClick={() => onReloadAgentModels("claude-desktop", true)} disabled={agentModels?.["claude-desktop"]?.loading}>
+            {agentModels?.["claude-desktop"]?.loading ? tr("正在读取 CCSwitch 聚合模型…", "Reading CCSwitch aggregate models…") : tr("同步聚合模型", "Sync aggregate models")}
+          </Button>
+          <span className="sx-hint">{agentModels?.["claude-desktop"]?.error || tr("CCSwitch 管理模型列表、供应商路由和密钥。Wendaflow 会使用这些模型 ID 发送请求。", "CCSwitch manages the model list, provider routing, and keys. Wendaflow sends requests using these model IDs.")}</span>
+        </Field>
+        <Field label={tr("权限", "Permissions")} span>
+          <Select value={o.permission || "ask"} onChange={(e) => update({ permission: e.target.value })}>
+            <option value="ask">{tr("执行前询问", "Ask before acting")}</option>
+            <option value="read">{tr("只读分析", "Read-only analysis")}</option>
+            <option value="full">{tr("完全信任", "Full trust")}</option>
+          </Select>
         </Field>
       </Fields>
     ),

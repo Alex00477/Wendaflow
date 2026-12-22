@@ -6,6 +6,8 @@ import { expandMentions, listWorkspaceFiles } from './src/agents/mentions.mjs';
 import { listPiSessions, readPiSession, piUsage, findPiSessionFile, piModelCatalog, summarizePiTree } from './src/agents/pi-sessions.mjs';
 import { approvalPreview, diffStat } from './src/agents/approval-preview.mjs';
 import { probeModelConnection } from './src/agents/model-probe.mjs';
+import { anthropicAuthHeaders } from './src/anthropicAuth.mjs';
+import { extractCCSwitchCodexModels, loadCCSwitchClaudeActionProfile, loadCCSwitchClaudeGatewayProfile, loadCCSwitchClaudeProfile, loadCCSwitchCodexProfile, readCodexConfiguration } from './src/ccswitch.mjs';
 import { comfyRoutes } from './src/plugins/comfyui/comfy-proxy.mjs';
 import { createAiControlRoutes } from './src/plugins/ai-control/mcp-setup.mjs';
 import { vaultRoutes } from './src/plugins/vault-bridge/vault-server.mjs';
@@ -67,6 +69,11 @@ const allowedHeaders = PUBLIC_WEB ? {} : { 'Access-Control-Allow-Origin': '*', '
 function reply(res, status, body) {
   res.writeHead(status, { ...allowedHeaders, 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
+}
+
+function isLocalBrowserOrigin(origin) {
+  if (!origin || origin === 'null') return true;
+  try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname); } catch { return false; }
 }
 
 async function firstExistingPath(candidates) {
@@ -409,11 +416,22 @@ async function cachedPiCatalog() {
   return piCatalogCache.models;
 }
 async function setWendaflowPiProfiles(profiles, preferred = '') {
-  const next = piProvidersFromProfiles(profiles, await cachedPiCatalog());
+  const resolvedProfiles = await Promise.all((Array.isArray(profiles) ? profiles : []).map(async (profile) => {
+    if (profile?.managedProvider === 'ccswitch-codex') {
+      const config = await loadCCSwitchCodexProfile({ includeModels: false });
+      return { ...profile, endpoint: config.endpoint, format: config.format, apiKey: config.apiKey, headers: config.headers };
+    }
+    if (profile?.managedProvider === 'ccswitch-claude') {
+      const config = await loadCCSwitchClaudeGatewayProfile();
+      return { ...profile, endpoint: config.endpoint, format: 'anthropic', apiKey: config.apiKey, authMode: config.authMode };
+    }
+    return profile;
+  }));
+  const next = piProvidersFromProfiles(resolvedProfiles, await cachedPiCatalog());
   if (JSON.stringify(next) !== JSON.stringify(wendaflowPiProviders)) clearPiCaches();
   wendaflowPiProviders = next;
   wendaflowPiPreferred = String(preferred || '');
-  return wendaflowPiProviders.map(({ apiKey, ...shown }) => shown);
+  return wendaflowPiProviders.map(({ apiKey, headers, ...shown }) => shown);
 }
 
 // Whether the user has set Pi up themselves (a login, a key, a default model, or custom endpoints).
@@ -427,10 +445,10 @@ async function piHasOwnSetup() {
 }
 
 // Arguments and environment shared by every Pi launch.
-function piLaunch(args, command = '') {
+function piLaunch(args, command = '', providers = wendaflowPiProviders) {
   return {
-    args: [...(runsBundledScript(command) ? [BUNDLED_PI_CLI] : []), ...(wendaflowPiProviders.length ? ['-e', PI_MODELS_EXTENSION] : []), ...args],
-    env: { ...process.env, NO_COLOR: '1', WENDAFLOW_PI_PROVIDERS: JSON.stringify(wendaflowPiProviders) },
+    args: [...(runsBundledScript(command) ? [BUNDLED_PI_CLI] : []), ...(providers.length ? ['-e', PI_MODELS_EXTENSION] : []), ...args],
+    env: { ...process.env, NO_COLOR: '1', WENDAFLOW_PI_PROVIDERS: JSON.stringify(providers) },
   };
 }
 
@@ -442,7 +460,7 @@ function piToolSummary(args) {
 // Pi (https://github.com/earendil-works/pi) runs as a `pi --mode rpc` process for the length of one
 // card: it streams text, thinking and tool output while it works, takes steering messages and
 // approvals back on stdin, and exits once the run has settled.
-async function runPiAgent(prompt, images = [], files = [], workspace = process.cwd(), hooks = {}, options = {}) {
+async function runPiAgent(prompt, images = [], files = [], workspace = process.cwd(), hooks = {}, options = {}, providerContext = null) {
   const resolvedWorkspace = path.resolve(workspace || process.cwd());
   if (!(await stat(resolvedWorkspace)).isDirectory()) throw new Error('行动工作目录不是有效文件夹');
   const command = await resolveAgentCommand(options.command, 'pi');
@@ -454,10 +472,12 @@ async function runPiAgent(prompt, images = [], files = [], workspace = process.c
   const thinking = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(options.thinking) ? options.thinking : '';
   const clean = (value) => String(value || '').trim();
   const extra = clean(options.extraArgs).split(/\s+/).filter(Boolean);
+  const providers = Array.isArray(providerContext?.providers) ? providerContext.providers : wendaflowPiProviders;
+  const preferredProvider = providerContext?.preferred || wendaflowPiPreferred;
   let provider = piToken(options.provider), modelId = piToken(options.model);
   const parentSession = piToken(options.parentSession);
   if (!provider && !modelId && !(await piHasOwnSetup())) {
-    const fallback = fallbackPiModel(wendaflowPiProviders, wendaflowPiPreferred);
+    const fallback = fallbackPiModel(providers, preferredProvider);
     if (!fallback) throw new Error('Pi 还没有可用的模型。请先在 设置 → 模型连接 里填好一个模型和密钥，Pi 会直接使用它。');
     provider = fallback.provider; modelId = fallback.model;
   }
@@ -489,7 +509,7 @@ async function runPiAgent(prompt, images = [], files = [], workspace = process.c
 
   try {
     return await new Promise((resolve, reject) => {
-      const launch = piLaunch(args, command);
+      const launch = piLaunch(args, command, providers);
       const child = spawn(command, launch.args, { cwd: resolvedWorkspace, stdio: ['pipe', 'pipe', 'pipe'], env: launch.env });
       hooks.onChild?.(child);
       let buffer = '', stderr = '', answer = '', failure = '', aborted = false, settled = false, closed = false, messageNo = 0;
@@ -944,15 +964,16 @@ async function resolveCursorCommand(custom = '') {
 async function detectAgents(commands = '') {
   const cfg = typeof commands === 'string' ? { pi: commands } : (commands || {});
   const safe = async (fn) => { try { return await fn(); } catch (error) { return { installed: false, error: error.message }; } };
-  const [codex, claude, pi, deepseek, antigravity, cursor] = await Promise.all([
+  const [codex, claude, pi, deepseek, antigravity, cursor, claudeDesktop] = await Promise.all([
     safe(async () => probeAgent(await findCommand(['codex']))),
     safe(async () => probeAgent(process.env.CLAUDE_CLI || await findCommand(['claude']))),
     safe(async () => { const pi = await resolveAgentCommand(cfg.pi || '', 'pi'); return runsBundledScript(pi) ? probeAgent(BUNDLED_PI_CLI, ['--version'], pi) : probeAgent(pi); }),
     safe(async () => probeAgent(await resolveHarnessBin().catch(() => null), ['--version'], process.execPath)),
     safe(async () => probeAgent(await resolveAntigravityCommand(cfg.antigravity || ''))),
     safe(async () => probeAgent(await resolveCursorCommand(cfg.cursor || ''))),
+    safe(async () => { const connection = await loadCCSwitchClaudeActionProfile(); return { installed: true, version: `${connection.models.length} models`, path: 'CCSwitch Claude Desktop' }; }),
   ]);
-  return { codex, claude, pi, deepseek, antigravity, cursor };
+  return { codex, claude, pi, deepseek, antigravity, cursor, 'claude-desktop': claudeDesktop };
 }
 
 const agentModelsCache = new Map();
@@ -1035,14 +1056,63 @@ function collapseAntigravityModels(items) {
 }
 
 async function readCodexLocalModels() {
-  const codexDir = path.join(os.homedir(), '.codex');
+  const codexDir = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
+  let activeCCSwitch = false;
+  try {
+    const active = await readCodexConfiguration();
+    const activeUrl = new URL(String(active.provider.base_url || ''));
+    activeCCSwitch = activeUrl.port === '15721' && activeUrl.pathname.replace(/\/+$/, '') === '/v1';
+    const configured = await loadCCSwitchCodexProfile();
+    if (configured.models?.length) {
+      return {
+        models: configured.models.map((item) => ({
+          ...item,
+          provider: inferModelProvider(item.id, item.label, 'OpenAI'),
+          ...(item.efforts?.length ? { efforts: item.efforts.map((effort) => String(effort).toLowerCase()) } : {}),
+        })),
+        source: 'live',
+      };
+    }
+  } catch (error) {
+    if (activeCCSwitch) return { models: [], source: 'fallback', error: error.message };
+  }
   const candidates = [];
+  let hasConfiguredCatalog = false;
+  let activeProviderEndpoint = '';
   try {
     const cfg = await readFile(path.join(codexDir, 'config.toml'), 'utf8');
-    const match = cfg.match(/^\s*model_catalog_json\s*=\s*"([^"]+)"/m);
-    if (match?.[1]) candidates.push(match[1]);
+    const readTomlString = (name) => cfg.match(new RegExp(`^\\s*${name}\\s*=\\s*['\"]([^'\"]+)['\"]`, 'm'))?.[1] || '';
+    const providerId = readTomlString('model_provider');
+    const configuredCatalog = readTomlString('model_catalog_json');
+    if (configuredCatalog) {
+      const configured = configuredCatalog.replace(/\\\\/g, '\\');
+      candidates.push(path.isAbsolute(configured) ? configured : path.resolve(codexDir, configured));
+      hasConfiguredCatalog = true;
+    }
+    if (providerId) {
+      const lines = cfg.split(/\r?\n/);
+      let active = false;
+      for (const line of lines) {
+        if (/^\s*\[/.test(line)) active = line.trim() === `[model_providers.${providerId}]`;
+        else if (active) {
+          const match = line.match(/^\s*base_url\s*=\s*['\"]([^'\"]+)['\"]/);
+          if (match) { activeProviderEndpoint = match[1]; break; }
+        }
+      }
+    }
   } catch {}
-  candidates.push(path.join(codexDir, 'models_cache.json'));
+  if (activeProviderEndpoint && /^(?:https?:\/\/)(?:127\.0\.0\.1|localhost|\[::1\]):15721\/v1\/?$/i.test(activeProviderEndpoint)) {
+    try {
+      const response = await fetch(`${activeProviderEndpoint.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(8_000) });
+      if (response.ok) {
+        const models = extractCCSwitchCodexModels(await response.json()).map((item) => ({
+          ...item, provider: inferModelProvider(item.id, item.label, 'OpenAI'), pinned: true,
+        }));
+        if (models.length) return { models, source: 'live' };
+      }
+    } catch {}
+  }
+  if (!hasConfiguredCatalog) candidates.push(path.join(codexDir, 'models_cache.json'));
   for (const file of candidates) {
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8'));
@@ -1051,7 +1121,7 @@ async function readCodexLocalModels() {
       const models = [];
       for (const item of list) {
         const id = String(item?.slug || item?.id || '').trim();
-        if (!id || seen.has(id)) continue;
+        if (!id || item?.supported_in_api === false || ['hide', 'hidden'].includes(String(item?.visibility || '').toLowerCase()) || seen.has(id)) continue;
         seen.add(id);
         const label = String(item?.display_name || item?.name || id).trim();
         const efforts = Array.isArray(item?.supported_reasoning_levels)
@@ -1140,6 +1210,13 @@ async function listAgentModels({ runner = '', command = '', apiKey = '', force =
   } else if (runner === 'claude') {
     const local = await readClaudeLocalModels();
     value = { runner, ...local };
+  } else if (runner === 'claude-desktop') {
+    try {
+      const profile = await loadCCSwitchClaudeProfile();
+      value = { runner, models: profile.models.map((item) => ({ ...item, provider: 'Anthropic', pinned: true })), source: 'live' };
+    } catch (error) {
+      value = { runner, models: [], source: 'fallback', error: error.message };
+    }
   }
   agentModelsCache.set(key, { value, expiresAt: Date.now() + (value.models.length ? 90_000 : 15_000) });
   return value;
@@ -1283,13 +1360,15 @@ async function runCodex(prompt, images = [], files = [], workspace = process.cwd
   const filePaths = attachmentPaths.filter((item) => !item.image);
   const effectivePrompt = filePaths.length ? `${prompt}\n\nWendaflow 已将用户上传的文件保存到以下本地路径。你必须实际读取这些文件后再回答：\n${filePaths.map((item) => `- ${item.name}: ${item.path}`).join('\n')}` : prompt;
   try {
+    // Prefer an explicit override, then resolve the installed Codex CLI from
+    // PATH. Recent Windows desktop installs ship codex.exe under LocalAppData
+    // and no longer provide the old global npm codex.js path.
+    const executable = await resolveAgentCommand(process.env.CODEX_CLI_PATH || 'codex', 'codex');
     return await new Promise((resolve, reject) => {
-    const codexScript = process.platform === 'win32' ? path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js') : null;
-    const executable = codexScript ? process.execPath : 'codex';
     const accessMode = ['read-only', 'workspace-write', 'auto-review', 'full-access'].includes(options.accessMode) ? options.accessMode : (options.sandbox || 'workspace-write');
     const reasoning = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(options.reasoning) ? options.reasoning : 'high';
     const permissionArgs = accessMode === 'full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--sandbox', accessMode === 'read-only' ? 'read-only' : 'workspace-write', ...(accessMode === 'auto-review' ? ['--approve-for-me'] : [])];
-    const args = [...(codexScript ? [codexScript] : []), 'exec', '--json', ...(options.ephemeral === false ? [] : ['--ephemeral']), '--skip-git-repo-check', ...permissionArgs, ...(options.profile ? ['--profile', String(options.profile)] : []), ...(options.model ? ['--model', String(options.model)] : []), '-c', `model_reasoning_effort="${reasoning}"`, '-C', resolvedWorkspace, ...(attachmentDir ? ['--add-dir', attachmentDir] : []), ...(options.addDir ? ['--add-dir', path.resolve(String(options.addDir))] : []), ...(imagePaths.length ? ['-i', ...imagePaths] : []), '-'];
+    const args = ['exec', '--json', ...(options.ephemeral === false ? [] : ['--ephemeral']), '--skip-git-repo-check', ...permissionArgs, ...(options.profile ? ['--profile', String(options.profile)] : []), ...(options.model ? ['--model', String(options.model)] : []), '-c', `model_reasoning_effort="${reasoning}"`, '-C', resolvedWorkspace, ...(attachmentDir ? ['--add-dir', attachmentDir] : []), ...(options.addDir ? ['--add-dir', path.resolve(String(options.addDir))] : []), ...(imagePaths.length ? ['-i', ...imagePaths] : []), '-'];
     // Electron itself has no console. A console program spawned directly from
     // that process can make grandchildren (PowerShell/cmd used by Codex tools)
     // create a visible console for a moment. Keep one hidden PowerShell host
@@ -1298,7 +1377,7 @@ async function runCodex(prompt, images = [], files = [], workspace = process.cwd
     const launch = process.platform === 'win32'
       ? { command: 'powershell.exe', args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', `& ${psQuote(executable)} ${args.map(psQuote).join(' ')}; exit $LASTEXITCODE`] }
       : { command: executable, args };
-    const child = spawn(launch.command, launch.args, { windowsHide: true, shell: false, detached: false, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...(codexScript ? { ELECTRON_RUN_AS_NODE: '1' } : {}), FORCE_COLOR: '0', NO_COLOR: '1', CI: '1', TERM: 'dumb' } });
+    const child = spawn(launch.command, launch.args, { windowsHide: true, shell: false, detached: false, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1', TERM: 'dumb' } });
     hooks.onChild?.(child);
     let stdout = '', stderr = '';
     child.stdin.end(effectivePrompt);
@@ -1344,6 +1423,33 @@ async function runCliAgent(runner, prompt, images = [], files = [], workspace = 
   // DeepSeek Harness has its own one-shot runner (`dsh headless --json`).
   if (runner === 'deepseek') return runHarnessHeadless(prompt, images, files, resolvedWorkspace, hooks, options);
   if (runner === 'pi') return runPiAgent(prompt, images, files, resolvedWorkspace, hooks, options);
+  if (runner === 'claude-desktop') {
+    const connection = await loadCCSwitchClaudeActionProfile();
+    const requestedModel = String(options.model || '').trim();
+    const selectedModel = requestedModel
+      ? connection.models.find((item) => item.id === requestedModel)
+      : connection.models[0];
+    if (!selectedModel) throw new Error(requestedModel
+      ? `所选模型不在当前 CCSwitch Claude Desktop 聚合列表中：${requestedModel}`
+      : 'CCSwitch Claude Desktop 当前没有可用的聚合模型');
+    const profileId = 'ccswitch-claude-desktop-action';
+    const providers = piProvidersFromProfiles([{
+      id: profileId,
+      name: 'CCSwitch · Claude Desktop',
+      endpoint: connection.endpoint,
+      format: 'anthropic',
+      model: selectedModel.id,
+      apiKey: connection.apiKey,
+      authMode: 'bearer',
+    }], await cachedPiCatalog());
+    const provider = providers[0];
+    if (!provider) throw new Error('无法为 CCSwitch Claude Desktop 注册行动模型');
+    return runPiAgent(prompt, images, files, resolvedWorkspace, hooks, {
+      ...options, provider: provider.id, model: selectedModel.id,
+      permission: ['ask', 'read', 'full'].includes(options.permission) ? options.permission : 'ask',
+    }, { providers, preferred: profileId });
+  }
+  if (runner === 'codex') return runCodex(prompt, images, files, resolvedWorkspace, hooks, options);
   const { tempDir, paths: attachmentPaths } = await materializeAttachments([...images, ...files], resolvedWorkspace);
   const effectivePrompt = attachmentPaths.length ? `${prompt}\n\nWendaflow 已将用户上传的附件保存到以下本地路径。你必须实际打开并读取它们；图片也需要通过这些路径查看：\n${attachmentPaths.map((item) => `- ${item.name}: ${item.path}`).join('\n')}` : prompt;
   const claudeCommand = runner === 'claude' ? (process.env.CLAUDE_CLI || await findCommand(process.platform === 'win32' ? ['claude.cmd', 'claude.exe', 'claude'] : ['claude'])) : null;
@@ -2130,18 +2236,43 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'POST' && req.url === '/models/probe') {
     try {
-      const { endpoint = '', format = 'openai-compatible', apiKey = '', model = '', local = false } = await readJson(req, 200_000);
+      let { endpoint = '', format = 'openai-compatible', apiKey = '', authMode = 'api-key', model = '', local = false, managedProvider = '' } = await readJson(req, 200_000);
+      let headers = {};
+      if (managedProvider && !isLocalBrowserOrigin(req.headers.origin)) throw new Error('CCSwitch 凭据只允许本机 Wendaflow 使用');
+      if (managedProvider === 'ccswitch-codex') { const config = await loadCCSwitchCodexProfile({ includeModels: false }); endpoint = config.endpoint; format = config.format; apiKey = config.apiKey; headers = config.headers; authMode = 'api-key'; }
+      if (managedProvider === 'ccswitch-claude') { const config = await loadCCSwitchClaudeGatewayProfile(); endpoint = config.endpoint; format = 'anthropic'; apiKey = config.apiKey; authMode = config.authMode; }
       const result = await probeModelConnection(
-        { endpoint, format, apiKey, model, local: local === true },
+        { endpoint, format, apiKey, authMode, model, headers, local: local === true },
         { validateUrl: validateEndpoint },
       );
       reply(res, 200, result);
     } catch (error) { reply(res, 400, { error: error.message || '检测失败' }); }
     return;
   }
+  if (req.method === 'GET' && req.url?.split('?')[0] === '/models/ccswitch') {
+    try {
+      if (PUBLIC_WEB) throw new Error('CCSwitch 自动发现仅适用于本机 Wendaflow');
+      if (!isLocalBrowserOrigin(req.headers.origin)) throw new Error('CCSwitch 模型列表只允许本机 Wendaflow 读取');
+      const provider = new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get('provider');
+      if (provider === 'ccswitch-claude') {
+        const config = await loadCCSwitchClaudeProfile();
+        reply(res, 200, { provider, endpoint: config.endpoint, format: 'anthropic', models: config.models });
+      } else if (provider === 'ccswitch-codex') {
+        const config = await loadCCSwitchCodexProfile();
+        const models = config.models || [];
+        if (!models.length) throw new Error('CCSwitch Codex 没有返回可用模型');
+        reply(res, 200, { provider, endpoint: config.endpoint, format: config.format, models });
+      } else throw new Error('不支持的 CCSwitch 服务');
+    } catch (error) { reply(res, 400, { error: error.message || 'CCSwitch 自动发现失败' }); }
+    return;
+  }
   if (req.method !== 'POST' || req.url !== '/stream') { reply(res, 404, { error: 'Not found' }); return; }
   try {
-    const { endpoint, format, apiKey, model, messages, chatOptions = {} } = await readJson(req);
+    let { endpoint, format, apiKey, authMode = 'api-key', managedProvider = '', model, messages, chatOptions = {} } = await readJson(req);
+    let providerHeaders = {};
+    if (managedProvider && !isLocalBrowserOrigin(req.headers.origin)) throw new Error('CCSwitch 凭据只允许本机 Wendaflow 使用');
+    if (managedProvider === 'ccswitch-codex') { const config = await loadCCSwitchCodexProfile({ includeModels: false }); endpoint = config.endpoint; format = config.format; apiKey = config.apiKey; providerHeaders = config.headers; }
+    if (managedProvider === 'ccswitch-claude') { const config = await loadCCSwitchClaudeGatewayProfile(); endpoint = config.endpoint; format = 'anthropic'; apiKey = config.apiKey; authMode = config.authMode; }
     if(PUBLIC_WEB && (typeof apiKey !== 'string' || !apiKey.trim()))throw new Error('请填写你自己的模型 API 密钥。');
     const base = validateEndpoint(endpoint || (format === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta' : '')).toString().replace(/\/$/, '');
     const anthropic = format === 'anthropic';
@@ -2149,13 +2280,20 @@ const server = http.createServer(async (req, res) => {
     const responses = format === 'responses';
     const target = gemini ? `${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}` : `${base}${anthropic ? '/messages' : responses ? '/responses' : '/chat/completions'}`;
     const headers = anthropic
-      ? { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-      : { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` };
+      ? { 'content-type': 'application/json', ...anthropicAuthHeaders(apiKey, authMode), ...providerHeaders, 'anthropic-version': '2023-06-01' }
+      : { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...providerHeaders };
     const isDoubao = /doubao/i.test(model || '') || /(?:volces|volcengine)\.com/i.test(base);
     const isDeepSeek = /deepseek/i.test(model || '') || /api\.deepseek\.com/i.test(base);
     const reasoningEffort = chatOptions.reasoning === 'none' ? 'minimal' : chatOptions.reasoning;
+    // Anthropic-compatible gateways require max_tokens, but the old 4096 default
+    // was too small for reasoning models: they could spend the whole budget
+    // thinking and never emit a visible answer. Keep it configurable and use the
+    // Claude model budget used elsewhere in the app when no override is supplied.
+    const anthropicMaxTokens = Number.isInteger(chatOptions.maxTokens) && chatOptions.maxTokens > 0
+      ? chatOptions.maxTokens
+      : 64000;
     const body = gemini ? { contents: geminiInput(messages), generationConfig: { ...(Number.isFinite(chatOptions.temperature) ? { temperature: chatOptions.temperature } : {}), ...(chatOptions.thinking ? { thinkingConfig: { thinkingBudget: -1 } } : {}) } } : anthropic
-      ? { model, messages: anthropicInput(messages), max_tokens: 4096, stream: true }
+      ? { model, messages: anthropicInput(messages), max_tokens: anthropicMaxTokens, stream: true }
       : responses ? { model, input: responseInput(messages), stream: true, store: false, ...((isDeepSeek || (chatOptions.reasoning && chatOptions.reasoning !== 'none')) ? { reasoning: { effort: isDeepSeek && chatOptions.reasoning === 'none' ? 'none' : chatOptions.reasoning } } : {}), ...(Number.isFinite(chatOptions.temperature) ? { temperature: chatOptions.temperature } : {}) } : { model, messages: compatibleInput(messages), stream: true, ...(Number.isFinite(chatOptions.temperature) ? { temperature: chatOptions.temperature } : {}), ...(isDoubao && reasoningEffort ? { reasoning_effort: reasoningEffort } : {}), ...(isDeepSeek ? { thinking: { type: chatOptions.reasoning === 'none' ? 'disabled' : 'enabled' } } : {}), ...(!isDoubao && !isDeepSeek && typeof chatOptions.thinking === 'boolean' ? { enable_thinking: chatOptions.thinking } : {}) };
     const upstream = await fetch(target, { method: 'POST', headers, body: JSON.stringify(body), ...(PUBLIC_WEB ? {redirect:'error', signal:AbortSignal.timeout(180000)} : {}) });
     res.writeHead(upstream.status, { ...allowedHeaders, 'Content-Type': upstream.headers.get('content-type') || 'text/event-stream', 'Cache-Control': 'no-cache' });

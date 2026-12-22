@@ -1,6 +1,6 @@
 // The agents Action mode can hand a task to. Pi is enabled by default;
 // other agents can be enabled from Settings → Action mode or switched directly from the Action toolbar.
-export const AGENT_IDS = ['pi', 'antigravity', 'cursor', 'codex', 'claude', 'deepseek'];
+export const AGENT_IDS = ['pi', 'antigravity', 'cursor', 'codex', 'claude', 'claude-desktop', 'deepseek'];
 
 export const AGENT_LABELS = {
   pi: 'Pi',
@@ -8,6 +8,7 @@ export const AGENT_LABELS = {
   cursor: 'Grok Build (Cursor)',
   codex: 'Codex',
   claude: 'Claude Code',
+  'claude-desktop': 'Claude Desktop · CCSwitch',
   deepseek: 'DeepSeek Harness',
 };
 
@@ -17,6 +18,7 @@ export const AGENT_SHORT_LABELS = {
   cursor: 'Grok Build',
   codex: 'Codex',
   claude: 'Claude Code',
+  'claude-desktop': 'Claude Desktop',
   deepseek: 'DeepSeek',
 };
 
@@ -95,7 +97,7 @@ export function resolveRunnerEffortLevels(runner, liveModels, selectedModel) {
 export function buildRunnerModelGroups(runner, liveModels, currentModel, defaultLabel) {
   const curated = RUNNER_CURATED_MODELS[runner] || [];
   const source = Array.isArray(liveModels) && liveModels.length ? liveModels : curated;
-  const fallbackProvider = runner === 'claude' ? 'Anthropic' : runner === 'codex' ? 'OpenAI' : runner === 'deepseek' ? 'DeepSeek' : runner === 'cursor' ? 'xAI' : 'Google';
+  const fallbackProvider = runner === 'claude' || runner === 'claude-desktop' ? 'Anthropic' : runner === 'codex' ? 'OpenAI' : runner === 'deepseek' ? 'DeepSeek' : runner === 'cursor' ? 'xAI' : 'Google';
   const groups = [{ title: '', items: [{ value: '', label: defaultLabel, hint: '', pinned: true }] }];
   const seen = new Set(['']);
 

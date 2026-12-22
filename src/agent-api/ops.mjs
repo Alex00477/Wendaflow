@@ -183,6 +183,11 @@ export function summarizeNode(node, { full = false, children = [] } = {}) {
     ...(node.extraParentIds?.length ? { extraParentIds: node.extraParentIds } : {}),
     ...(children.length ? { childIds: children } : {}),
     ...(node.relations?.length ? { references: node.relations.map(r => r.targetId) } : {}),
+    ...(node.externalTurn ? { externalTurn: {
+      conversationId: node.externalTurn.conversationId,
+      turnId: node.externalTurn.turnId,
+      sequence: node.externalTurn.sequence,
+    } } : {}),
     status: node.status || 'done',
     ...(node.model ? { model: node.model } : {}),
     ...(node.error ? { error: node.error } : {}),

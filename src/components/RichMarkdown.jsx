@@ -7,6 +7,7 @@ import {
   parseCanvasLinkHref,
   transformWikiLinks,
 } from "../canvas/canvasLinks.mjs";
+import { isCompleteSvg, normalizeStandaloneSvgs, sanitizeSvgMarkup } from "./svgMarkdown.mjs";
 import "./rich-markdown.css";
 
 function safeUrlTransform(url) {
@@ -74,6 +75,29 @@ function isExternalHref(href) {
   return typeof href === "string" && /^(https?:|mailto:)/i.test(href.trim());
 }
 
+function SvgBlock({ raw, tr }) {
+  const complete = isCompleteSvg(raw);
+  const safeSvg = useMemo(() => (complete ? sanitizeSvgMarkup(raw) : null), [complete, raw]);
+  if (!safeSvg) {
+    return <CodeBlock language="" raw={raw} tr={tr} />;
+  }
+  const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safeSvg);
+  return (
+    <figure className="wf-svg-block" onPointerDown={(event) => event.stopPropagation()}>
+      <img
+        className="wf-svg-image"
+        src={src}
+        alt={tr ? tr("生成的 SVG 图", "Generated SVG diagram") : "Generated SVG diagram"}
+        draggable={false}
+      />
+      <details className="wf-svg-source">
+        <summary>{tr ? tr("查看 SVG 源码", "View SVG source") : "View SVG source"}</summary>
+        <CodeBlock language="" raw={raw} tr={tr} />
+      </details>
+    </figure>
+  );
+}
+
 function CodeBlock({ language, raw, tr }) {
   const [copied, setCopied] = useState(false);
   const [highlighter, setHighlighter] = useState(() => cachedHighlighter);
@@ -108,6 +132,8 @@ function CodeBlock({ language, raw, tr }) {
 
   const copyLabel = tr ? tr("复制代码", "Copy code") : "Copy code";
   const copiedLabel = tr ? tr("已复制", "Copied") : "Copied";
+
+  if ((language || "").toLowerCase() === "svg") return <SvgBlock raw={raw} tr={tr} />;
 
   return (
     <div
@@ -171,7 +197,7 @@ export const RichMarkdown = memo(function RichMarkdown({
 
   const normalized = useMemo(() => {
     const base = hasMath ? normalizeMathDelimiters(content || "") : content || "";
-    return transformWikiLinks(base);
+    return normalizeStandaloneSvgs(transformWikiLinks(base));
   }, [content, hasMath]);
 
   const components = useMemo(

@@ -502,8 +502,9 @@
 .mc-fields label, .mc-field { display: grid; gap: 6px; min-width: 0; }
 .mc-fields .wide { grid-column: 1 / -1; }
 .mc-fields label > span:first-child, .mc-field > span { color: var(--sx-muted); font-size: 12.5px; }
-.mc-fields input { height: 38px; padding: 0 12px; border: 1px solid var(--sx-line); border-radius: 10px; background: var(--sx-sunken); color: var(--sx-text); font-size: 13.5px; }
-.mc-fields input:focus { outline: none; border-color: var(--sx-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sx-accent) 18%, transparent); }
+.mc-fields input, .mc-fields select { height: 38px; padding: 0 12px; border: 1px solid var(--sx-line); border-radius: 10px; background: var(--sx-sunken); color: var(--sx-text); font-size: 13.5px; }
+.mc-fields input:focus, .mc-fields select:focus { outline: none; border-color: var(--sx-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sx-accent) 18%, transparent); }
+.mc-context-compression-hint { grid-column: 1 / -1; margin: 0; color: var(--sx-muted); font-size: 12px; line-height: 1.5; }
 .mc-key { display: flex; gap: 6px; }
 .mc-key input { flex: 1; min-width: 0; }
 .mc-key button { flex: none; height: 38px; padding: 0 12px; border: 1px solid var(--sx-line); border-radius: 10px; background: transparent; color: var(--sx-text); font-size: 12.5px; cursor: pointer; }

@@ -733,6 +733,8 @@ Zoom out|縮小|縮小|축소|Alejar|Dézoomer|Verkleinern|Reduzir|Уменьш�
 New start|新起點|新規開始|새 시작|Nuevo inicio|Nouveau départ|Neuer Start|Novo início|Новый старт|بداية جديدة
 Cloud|雲端|クラウド|클라우드|Nube|Cloud|Cloud|Nuvem|Облако|السحابة
 Copy code|複製程式碼|コードをコピー|코드 복사|Copiar código|Copier le code|Code kopieren|Copiar código|Копировать код|نسخ الشيفرة
+Generated SVG diagram|產生的 SVG 圖|生成的 SVG 图|生成された SVG 図|Diagrama SVG generado|Diagramme SVG généré|Generiertes SVG-Diagramm|Diagrama SVG gerado|Созданная SVG-диаграмма|مخطط SVG مُنشأ
+View SVG source|查看 SVG 原始碼|查看 SVG 源码|SVG ソースを表示|Ver código fuente SVG|Voir le code SVG|SVG-Quelltext anzeigen|Ver código SVG|Показать исходный код SVG|عرض مصدر SVG
 Copied|已複製|コピー済み|복사됨|Copiado|Copié|Kopiert|Copiado|Скопировано|تم النسخ
 This card failed to render|此卡片渲染失敗|このカードを表示できませんでした|이 카드를 표시하지 못했습니다|Esta tarjeta no se pudo mostrar|Impossible d’afficher cette carte|Diese Karte konnte nicht gerendert werden|Não foi possível exibir este cartão|Не удалось отобразить карточку|تعذّر عرض هذه البطاقة
 This panel encountered an error|此面板發生錯誤|このパネルでエラーが発生しました|이 패널에서 오류가 발생했습니다|Este panel encontró un error|Ce panneau a rencontré une erreur|In diesem Bereich ist ein Fehler aufgetreten|Este painel encontrou um erro|В этой панели произошла ошибка|حدث خطأ في هذه اللوحة

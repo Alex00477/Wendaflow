@@ -248,7 +248,7 @@ export function useAiControlPlugin(app) {
       notify(tr('请先在设置 → 模型连接中添加并选择一个模型', 'Add and select a model in Settings → Model connections first'));
       return;
     }
-    if (profile && !profile.apiKey) {
+    if (profile && !profile.apiKey && !profile.managedProvider) {
       notify(tr(`尚未填写 ${profile.name} 的 API 密钥`, `Missing API key for ${profile.name}`));
       return;
     }

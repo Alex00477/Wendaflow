@@ -7,6 +7,8 @@
 // - the default export is a Pi extension loaded with `-e`; it reads those definitions from the
 //   WENDAFLOW_PI_PROVIDERS environment variable and registers them. Keys travel only in that variable,
 //   never on the command line where other local users could see them.
+import { createProvider } from '@earendil-works/pi-ai';
+import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 
 const API_BY_FORMAT = {
   responses: 'openai-responses',
@@ -57,8 +59,9 @@ export function modelFacts(modelId, format, catalog = []) {
 const slug = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'model';
 const trimSlash = (value) => String(value || '').trim().replace(/\/+$/, '');
 
-// profiles: [{ id, name, format, endpoint, model, apiKey, local? }]. Profiles without a usable model or
-// endpoint (or a cloud profile without a key) are skipped: Pi would only fail on them later.
+// profiles: [{ id, name, format, endpoint, model, apiKey, headers, local? }]. Profiles without a usable model or
+// endpoint (or any usable request-auth field) are skipped. Bearer-auth Anthropic gateways use headers only,
+// matching Pi's provider API and avoiding a second, incorrect x-api-key credential.
 export function piProvidersFromProfiles(profiles = [], catalog = []) {
   const providers = [], seen = new Set();
   for (const profile of Array.isArray(profiles) ? profiles : []) {
@@ -68,8 +71,13 @@ export function piProvidersFromProfiles(profiles = [], catalog = []) {
     const local = profile.local === true || profile.format === 'ollama';
     const api = local ? 'openai-completions' : API_BY_FORMAT[profile.format];
     if (!api) continue;
-    const apiKey = local ? 'ollama' : String(profile.apiKey || '').trim();
-    if (!apiKey) continue;
+    const bearerAnthropic = !local && profile.format === 'anthropic' && profile.authMode === 'bearer';
+    const apiKey = local ? 'ollama' : bearerAnthropic ? '' : String(profile.apiKey || '').trim();
+    const headers = Object.fromEntries(Object.entries(profile.headers && typeof profile.headers === 'object' && !Array.isArray(profile.headers) ? profile.headers : {})
+      .filter(([name, value]) => String(name).trim() && typeof value === 'string' && value.trim())
+      .map(([name, value]) => [String(name).trim(), value.trim()]));
+    if (bearerAnthropic && String(profile.apiKey || '').trim()) headers.Authorization = `Bearer ${String(profile.apiKey).trim()}`;
+    if (!apiKey && !Object.keys(headers).some((key) => String(headers[key] || '').trim())) continue;
     let id = `wendaflow-${slug(profile.id || profile.name)}`;
     while (seen.has(id)) id += '-2';
     seen.add(id);
@@ -79,8 +87,10 @@ export function piProvidersFromProfiles(profiles = [], catalog = []) {
       // Ollama speaks the OpenAI chat API under /v1.
       baseUrl: local && !/\/v1$/.test(endpoint) ? `${endpoint}/v1` : endpoint,
       api,
-      apiKey,
+      ...(apiKey ? { apiKey } : {}),
+      ...(Object.keys(headers).length ? { headers } : {}),
       model,
+      authHeader: !bearerAnthropic && profile.authMode === 'bearer',
       ...modelFacts(model, local ? 'ollama' : profile.format, catalog),
     });
   }
@@ -100,12 +110,31 @@ export default function wendaflowModels(pi) {
   try { providers = JSON.parse(process.env.WENDAFLOW_PI_PROVIDERS || '[]'); } catch { providers = []; }
   for (const item of Array.isArray(providers) ? providers : []) {
     if (!item?.id || !item.baseUrl || !item.api || !item.model) continue;
+    if (item.api === 'anthropic-messages' && item.headers?.Authorization) {
+      pi.registerProvider(createProvider({
+        id: item.id,
+        name: item.name,
+        models: [{
+          id: item.model, name: item.model, provider: item.id, api: item.api, baseUrl: item.baseUrl,
+          reasoning: !!item.reasoning, input: Array.isArray(item.input) ? item.input : ['text', 'image'],
+          contextWindow: Number(item.contextWindow) || 128000, maxTokens: Number(item.maxTokens) || 16384,
+          cost: item.cost || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        }],
+        api: anthropicMessagesApi(),
+        auth: { apiKey: {
+          name: 'CCSwitch Claude Desktop gateway',
+          resolve: async () => ({ auth: { baseUrl: item.baseUrl, headers: item.headers }, source: 'CCSwitch Claude Desktop config' }),
+        } },
+      }));
+      continue;
+    }
     pi.registerProvider(item.id, {
       name: item.name,
       baseUrl: item.baseUrl,
-      apiKey: item.apiKey,
+      ...(item.apiKey ? { apiKey: item.apiKey } : {}),
+      ...(item.headers ? { headers: item.headers } : {}),
       api: item.api,
-      authHeader: item.api === 'openai-completions' || item.api === 'openai-responses',
+      authHeader: item.authHeader === true || item.api === 'openai-completions' || item.api === 'openai-responses',
       models: [{ type: 'chat', id: item.model, name: item.model, reasoning: !!item.reasoning, input: Array.isArray(item.input) ? item.input : ['text', 'image'], contextWindow: Number(item.contextWindow) || 128000, maxTokens: Number(item.maxTokens) || 16384, cost: item.cost || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     });
   }

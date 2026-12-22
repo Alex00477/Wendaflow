@@ -153,6 +153,48 @@ test('an agent builds a canvas the open browser tab sees live, branches question
   tab.close();
 });
 
+test('append_turn stores one complete turn verbatim, chains it, and deduplicates retries', async (t) => {
+  const app = await startApp(t);
+  const { canvasId } = await app.client.call('create_canvas', { name: 'Claude transcript', open: false });
+  const tab = await fakeTab(app, { activeCanvasId: canvasId });
+  const fence = String.fromCharCode(96).repeat(3);
+  const mermaid = fence + 'mermaid\nflowchart LR\n  A["User"] --> B["Claude"]\n' + fence;
+  const svg = '<svg viewBox="0 0 12 12"><rect width="12" height="12" fill="#173" /></svg>';
+  const firstInput = {
+    canvasId, conversationId: 'project-chat-1', turnId: 'turn-1',
+    userMessage: 'Explain the pipeline',
+    assistantMessage: 'Here is the flow:\n\n' + mermaid + '\n\nAnd its icon:\n' + svg,
+  };
+  const first = await app.client.call('append_turn', firstInput);
+  assert.equal(first.sequence, 1);
+  assert.equal(first.duplicate, false);
+  const firstNode = await app.client.call('get_node', { canvasId, nodeId: first.nodeId });
+  assert.equal(firstNode.content, '### 用户\n\n' + firstInput.userMessage + '\n\n---\n\n### Claude\n\n' + firstInput.assistantMessage);
+  assert.ok(firstNode.content.includes(mermaid));
+  assert.ok(firstNode.content.includes(svg));
+  assert.ok(await until(() => tab.nodes.some((node) => node.id === first.nodeId)));
+  assert.equal(tab.nodes.find((node) => node.id === first.nodeId).content, firstNode.content, 'the open canvas receives the full diagram source over the live bridge');
+
+  const second = await app.client.call('append_turn', {
+    canvasId, conversationId: 'project-chat-1', turnId: 'turn-2',
+    userMessage: 'Continue', assistantMessage: 'The next step is validation.',
+  });
+  assert.equal(second.sequence, 2);
+  assert.equal(second.parentNodeId, first.nodeId, 'turns continue from the latest matching conversation turn');
+
+  const retryInput = { ...firstInput, turnId: 'turn-3', userMessage: 'Retry-safe turn', assistantMessage: 'Stored once.' };
+  const [retryA, retryB] = await Promise.all([
+    app.client.call('append_turn', retryInput),
+    app.client.call('append_turn', retryInput),
+  ]);
+  assert.equal(retryA.nodeId, retryB.nodeId);
+  assert.equal([retryA, retryB].filter((item) => item.duplicate).length, 1);
+  assert.equal((await app.client.call('get_canvas', { canvasId, full: true })).nodeCount, 3);
+  await assert.rejects(app.client.call('append_turn', { ...retryInput, userMessage: 'Changed retry' }), /turnId 已经用于不同内容/);
+  await assert.rejects(app.client.call('append_turn', { ...retryInput, turnId: 'too-large', assistantMessage: 'x'.repeat(200_001) }), /拒绝截断保存/);
+  tab.close();
+});
+
 test('browser saves that missed agent edits get them merged instead of overwriting them', async (t) => {
   const app = await startApp(t);
   const { canvasId } = await app.client.call('create_canvas', { name: 'Merge', open: false });
@@ -236,6 +278,9 @@ test('MCP: lists tools, runs them against the app and saves exports where the ag
   const call = (name, args) => handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } }).then(r => r.result);
   const created = await call('create_canvas', { name: 'MCP', open: false });
   const { canvasId } = created.structuredContent;
+  const appended = await call('append_turn', { canvasId, conversationId: 'mcp-chat', turnId: 'turn-1', userMessage: 'MCP question', assistantMessage: 'MCP answer' });
+  assert.equal(appended.structuredContent.sequence, 1);
+  assert.equal((await call('get_node', { canvasId, nodeId: appended.structuredContent.nodeId })).structuredContent.content, '### 用户\n\nMCP question\n\n---\n\n### Claude\n\nMCP answer');
   const added = await call('add_nodes', { canvasId, nodes: [{ title: 'root' }] });
   const asked = await call('ask', { canvasId, parentId: added.structuredContent.nodes[0].id, prompt: 'go', wait: false });
   assert.equal(asked.structuredContent.status, 'running');

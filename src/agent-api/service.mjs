@@ -1,11 +1,11 @@
 // Everything an external agent can do to Wendaflow, as plain async functions.
 // The HTTP routes, the MCP server and the CLI are thin wrappers around these.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { contextMessages } from '../modelGateway.js';
 import { diagramPrompt, parseDiagram, applyDiagram } from '../canvas/ai-diagram.mjs';
 import { addExtraParent, detachParent } from '../canvas/parents.mjs';
 import { toMarkdown, toSVG, toHTML } from '../canvas/export.mjs';
-import { branchPosition, checkParents, childMap, layoutOps, makeIdea, makeQuestion, removalOps, rootPosition, sanitizePatch, summarizeCanvas, summarizeNode, CARD_W } from './ops.mjs';
+import { branchPosition, checkParents, childMap, layoutOps, makeIdea, makeQuestion, questionTitle, removalOps, rootPosition, sanitizePatch, summarizeCanvas, summarizeNode, CARD_W } from './ops.mjs';
 import { complete, publicModel, resolveModel } from './ai.mjs';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -90,6 +90,62 @@ export function createAgentService({ hub, listCanvases, env = process.env, strea
       }
       return { ops, result: created };
     }).then(({ result, revision }) => ({ canvasId: id, revision, nodes: result }));
+  }
+
+  // Append one complete external chat turn as one canvas card. The persisted
+  // identity makes retries safe even after the MCP/server process restarts.
+  async function appendTurn(input = {}) {
+    const id = canvasIdOf(input);
+    const turnId = typeof input.turnId === 'string' ? input.turnId.trim() : '';
+    if (!turnId || turnId.length > 200) throw fail('turnId 不能为空，且不能超过 200 个字符');
+    const fullText = (value, name) => {
+      if (typeof value !== 'string' || !value.trim()) throw fail(name + ' 不能为空');
+      if (value.length > 200_000) throw fail(name + ' 超过 200000 个字符，拒绝截断保存');
+      return value;
+    };
+    const userMessage = fullText(input.userMessage, 'userMessage');
+    const assistantMessage = fullText(input.assistantMessage, 'assistantMessage');
+    const conversationId = typeof input.conversationId === 'string' && input.conversationId.trim()
+      ? input.conversationId.trim()
+      : id;
+    if (conversationId.length > 200) throw fail('conversationId 不能超过 200 个字符');
+    const requestedParentId = typeof input.parentNodeId === 'string' && input.parentNodeId.trim()
+      ? input.parentNodeId.trim()
+      : '';
+    const content = `### 用户\n\n${userMessage}\n\n---\n\n### Claude\n\n${assistantMessage}`;
+    const contentHash = createHash('sha256').update(userMessage).update('\0').update(assistantMessage).digest('hex');
+
+    return hub.mutate(id, (payload) => {
+      const previous = payload.nodes.find((node) =>
+        node.externalTurn?.conversationId === conversationId && node.externalTurn?.turnId === turnId);
+      if (previous) {
+        if (previous.externalTurn.contentHash !== contentHash) {
+          throw fail(`turnId 已经用于不同内容：${turnId}`, 409);
+        }
+        return { ops: [], result: {
+          canvasId: id, nodeId: previous.id, parentNodeId: previous.parentId || null,
+          conversationId, turnId, sequence: previous.externalTurn.sequence, duplicate: true,
+        } };
+      }
+
+      const priorTurns = payload.nodes
+        .filter((node) => node.externalTurn?.conversationId === conversationId)
+        .sort((a, b) => (Number(a.externalTurn.sequence) || 0) - (Number(b.externalTurn.sequence) || 0));
+      const sequence = (Number(priorTurns.at(-1)?.externalTurn?.sequence) || 0) + 1;
+      const parentId = requestedParentId || priorTurns.at(-1)?.id || '';
+      const nodeId = `agent-${idFactory()}`;
+      const parentIds = checkParents(payload.nodes, nodeId, parentId ? [parentId] : []);
+      const parent = parentIds.length ? nodeOf(payload, parentIds[0]) : null;
+      const position = parent ? branchPosition(payload.nodes, parent) : rootPosition(payload.nodes);
+      const title = questionTitle(userMessage, `Claude Desktop 第 ${sequence} 轮`).slice(0, 100);
+      const node = {
+        ...makeIdea({ id: nodeId, title, content, parentIds, position, author: 'Claude Desktop' }),
+        externalTurn: { conversationId, turnId, sequence, contentHash },
+      };
+      return { ops: [{ op: 'upsert', node }], result: {
+        canvasId: id, nodeId, parentNodeId: node.parentId, conversationId, turnId, sequence, duplicate: false,
+      } };
+    }).then(({ result, revision }) => ({ ...result, revision }));
   }
 
   async function updateNode(input = {}) {
@@ -295,5 +351,5 @@ export function createAgentService({ hub, listCanvases, env = process.env, strea
 
   async function list() { return { canvases: await listCanvases(), active: hub.status().activeCanvasId }; }
 
-  return { status, models, listCanvases: list, createCanvas, openCanvas, getCanvas, getNode, addNodes, updateNode, connectNodes, deleteNodes, renameCanvas, ask, waitForNode, stopNode, draw, arrange, exportCanvas };
+  return { status, models, listCanvases: list, createCanvas, openCanvas, getCanvas, getNode, addNodes, appendTurn, updateNode, connectNodes, deleteNodes, renameCanvas, ask, waitForNode, stopNode, draw, arrange, exportCanvas };
 }

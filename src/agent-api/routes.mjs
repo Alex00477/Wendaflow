@@ -10,7 +10,7 @@ export const METHODS = {
   status: 'status', models: 'models',
   list_canvases: 'listCanvases', create_canvas: 'createCanvas', open_canvas: 'openCanvas', rename_canvas: 'renameCanvas',
   get_canvas: 'getCanvas', get_node: 'getNode',
-  add_node: 'addNodes', add_nodes: 'addNodes', update_node: 'updateNode', connect_nodes: 'connectNodes', delete_nodes: 'deleteNodes',
+  add_node: 'addNodes', add_nodes: 'addNodes', append_turn: 'appendTurn', update_node: 'updateNode', connect_nodes: 'connectNodes', delete_nodes: 'deleteNodes',
   ask: 'ask', wait_for_node: 'waitForNode', stop_node: 'stopNode', draw: 'draw', arrange: 'arrange', export_canvas: 'exportCanvas',
 };
 

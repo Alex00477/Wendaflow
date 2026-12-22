@@ -120,6 +120,21 @@ test('probeModelConnection verifies providers that disable /models via direct mo
   assert.equal(result.format, 'anthropic');
 });
 
+test('probeModelConnection sends a Bearer token to the versioned CCSwitch Claude Desktop Messages route', async () => {
+  const endpoint = 'http://127.0.0.1:15721/claude-desktop/v1';
+  const { fetchImpl, calls } = mockFetch({
+    [endpoint + '/models']: { status: 404, body: { error: 'Not found' } },
+    [endpoint + '/messages']: (init) => {
+      assert.equal(init.headers.authorization, 'Bearer gateway-token');
+      assert.equal(init.headers['x-api-key'], undefined);
+      return { status: 200, body: { content: [{ type: 'text', text: 'ok' }] } };
+    },
+  });
+  const result = await probeModelConnection({ endpoint, format: 'anthropic', apiKey: 'gateway-token', authMode: 'bearer', model: 'ccs-claude-sonnet' }, { fetchImpl });
+  assert.equal(result.modelVerified, true);
+  assert.equal(calls.some((call) => call.url === endpoint + '/messages'), true);
+});
+
 test('probeModelConnection supports Gemini listing and rejects invalid API keys clearly', async () => {
   const { fetchImpl } = mockFetch({
     'https://generativelanguage.googleapis.com/v1beta/models?key=good-key': {

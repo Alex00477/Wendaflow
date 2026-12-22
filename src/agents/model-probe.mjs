@@ -1,5 +1,6 @@
 // One-click probe for a model connection (cloud or local Ollama): normalizes pasted URLs,
 // detects the working endpoint and API format, lists available models, and verifies the chosen model.
+import { anthropicAuthHeaders } from '../anthropicAuth.mjs';
 
 const DEFAULT_GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const PATH_SUFFIX_RE = /\/(?:chat\/completions|responses|messages|models|api\/chat|api\/tags|api\/generate)\/?$/i;
@@ -123,7 +124,7 @@ function inferFormatOrder(requestedFormat, endpoint) {
   return order;
 }
 
-async function probeListForFormat(fetchImpl, base, format, apiKey, timeoutMs) {
+async function probeListForFormat(fetchImpl, base, format, apiKey, authMode, timeoutMs, extraHeaders = {}) {
   if (format === 'gemini') {
     const res = await fetchJson(fetchImpl, `${base}/models?key=${encodeURIComponent(apiKey)}`, { method: 'GET' }, timeoutMs);
     const models = res.ok ? extractModelIds(res.json, 'gemini') : [];
@@ -132,20 +133,20 @@ async function probeListForFormat(fetchImpl, base, format, apiKey, timeoutMs) {
   if (format === 'anthropic') {
     const res = await fetchJson(fetchImpl, `${base}/models`, {
       method: 'GET',
-      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      headers: { ...anthropicAuthHeaders(apiKey, authMode), ...extraHeaders, 'anthropic-version': '2023-06-01' },
     }, timeoutMs);
     const models = res.ok ? extractModelIds(res.json, 'anthropic') : [];
     return { ...res, models };
   }
   const res = await fetchJson(fetchImpl, `${base}/models`, {
     method: 'GET',
-    headers: { authorization: `Bearer ${apiKey}` },
+    headers: { ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...extraHeaders },
   }, timeoutMs);
   const models = res.ok ? extractModelIds(res.json, format) : [];
   return { ...res, models };
 }
 
-async function verifyCallForFormat(fetchImpl, base, format, apiKey, model, timeoutMs) {
+async function verifyCallForFormat(fetchImpl, base, format, apiKey, authMode, model, timeoutMs, extraHeaders = {}) {
   if (format === 'gemini') {
     return fetchJson(fetchImpl, `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
@@ -156,26 +157,26 @@ async function verifyCallForFormat(fetchImpl, base, format, apiKey, model, timeo
   if (format === 'anthropic') {
     return fetchJson(fetchImpl, `${base}/messages`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      headers: { 'content-type': 'application/json', ...anthropicAuthHeaders(apiKey, authMode), ...extraHeaders, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }),
     }, timeoutMs);
   }
   if (format === 'responses') {
     return fetchJson(fetchImpl, `${base}/responses`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...extraHeaders },
       body: JSON.stringify({ model, input: [{ role: 'user', content: 'hi' }], max_output_tokens: 16, store: false }),
     }, timeoutMs);
   }
   const chatRes = await fetchJson(fetchImpl, `${base}/chat/completions`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+    headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...extraHeaders },
     body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }], max_tokens: 16 }),
   }, timeoutMs);
   if (!chatRes.ok && chatRes.status === 400 && /max_completion_tokens|max_tokens/i.test(chatRes.text)) {
     return fetchJson(fetchImpl, `${base}/chat/completions`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...extraHeaders },
       body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 16 }),
     }, timeoutMs);
   }
@@ -183,7 +184,7 @@ async function verifyCallForFormat(fetchImpl, base, format, apiKey, model, timeo
 }
 
 export async function probeModelConnection(
-  { endpoint = '', format = 'openai-compatible', apiKey = '', model = '', local = false } = {},
+  { endpoint = '', format = 'openai-compatible', apiKey = '', authMode = 'api-key', model = '', local = false, headers = {} } = {},
   { fetchImpl = globalThis.fetch, validateUrl = null, timeoutMs = 12_000 } = {},
 ) {
   const started = Date.now();
@@ -267,7 +268,7 @@ export async function probeModelConnection(
       if (triedList.has(key)) continue;
       triedList.add(key);
       try {
-        const res = await probeListForFormat(fetchImpl, base, candidateFormat, cleanKey, timeoutMs);
+        const res = await probeListForFormat(fetchImpl, base, candidateFormat, cleanKey, authMode, timeoutMs, headers);
         if (res.ok && res.json && typeof res.json === 'object') {
           foundEndpoint = base;
           foundFormat = candidateFormat;
@@ -310,7 +311,7 @@ export async function probeModelConnection(
     for (const fmt of callFormats) {
       for (const base of callEndpoints) {
         try {
-          const res = await verifyCallForFormat(fetchImpl, base, fmt, cleanKey, cleanModel, timeoutMs);
+        const res = await verifyCallForFormat(fetchImpl, base, fmt, cleanKey, authMode, cleanModel, timeoutMs, headers);
           if (res.ok) {
             resolvedEndpoint = base;
             resolvedFormat = fmt;

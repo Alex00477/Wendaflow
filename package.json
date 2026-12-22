@@ -41,6 +41,7 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "smol-toml": "1.9.1",
     "vite": "latest"
   },
   "devDependencies": {

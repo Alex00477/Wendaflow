@@ -149,7 +149,7 @@ function Row({ item, index, selected, starred, starrable, selectedNote, onChange
   return (
     <div className={`mm-row ${selected ? "selected" : ""}`} style={{ "--i": Math.min(index, 14) }}>
       <button role="radio" aria-checked={selected} className="mm-pick" onClick={() => onChange(item.value)}>
-        <ProviderMark provider={item.provider} label={`${item.label} ${item.hint || ""}`} />
+        <ProviderMark provider={item.provider} label={`${item.label} ${item.modelId || item.hint || ""}`} />
         <span className="mm-name" title={item.label}>{item.label}</span>
         {selected && selectedNote && <b className="mm-level">{selectedNote}</b>}
         {isDefault && <span className="mm-default">{tr("默认", "Default")}</span>}
@@ -178,7 +178,7 @@ export function ModelMenu({ groups, value, onChange, favorites, onToggleFavorite
   }, [all, favorites, value, starrable]);
   const allRows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return all.filter((item) => !needle || `${item.label} ${item.hint || ""} ${item.provider}`.toLowerCase().includes(needle));
+    return all.filter((item) => !needle || `${item.label} ${item.modelId || ""} ${item.hint || ""} ${item.provider}`.toLowerCase().includes(needle));
   }, [all, query]);
   const hasMore = starrable && (all.length > favoriteRows.length || all.length > 7);
   const showAll = view === "all" || !hasMore;
