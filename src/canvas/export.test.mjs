@@ -24,6 +24,14 @@ test('markdown keeps nodes in parent cycles instead of dropping them', () => {
   assert.match(md, /X/); assert.match(md, /Y/);
 });
 
+test('markdown export keeps independent diagram SVGs in standalone SVG fences', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 360"><path d="M0 0h1800v360H0z"/></svg>';
+  const md = toMarkdown([{ id: 'diagram', type: 'diagram', diagramSource: 'mermaid', diagramSvg: svg, x: 0, y: 0 }]);
+  assert.match(md, /^```svg\n/);
+  assert.ok(md.includes(svg));
+  assert.doesNotMatch(md, /Untitled/);
+});
+
 test('svg escapes text, draws every card and one path per parent line plus reference', () => {
   const { svg, width, height } = toSVG(nodes);
   assert.ok(width > 600 && height > 100);
