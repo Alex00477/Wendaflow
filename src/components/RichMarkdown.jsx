@@ -129,10 +129,10 @@ function MermaidBlock({ raw, tr }) {
         className="wf-mermaid-diagram"
         role="img"
         aria-label={tr ? tr("生成的 Mermaid 图", "Generated Mermaid diagram") : "Generated Mermaid diagram"}
+        dangerouslySetInnerHTML={{ __html: result.svg }}
         draggable
         data-diagram-source="mermaid"
         onDragStart={(event) => startDiagramDrag(event, { svg: result.svg, source: "mermaid" })}
-        dangerouslySetInnerHTML={{ __html: result.svg }}
       />
       <details className="wf-mermaid-source">
         <summary>{tr ? tr("查看 Mermaid 源码", "View Mermaid source") : "View Mermaid source"}</summary>

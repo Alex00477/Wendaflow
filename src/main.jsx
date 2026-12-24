@@ -22,6 +22,8 @@ import {GroupFrame, groupAccentColor} from './cards/GroupFrame.jsx';
 import {ContextMenu} from './components/ContextMenu.jsx';
 import {resolveContextMenuOpen, resolveMenuTargetNodes, sharedNodeColor, recolorNodes} from './components/contextMenuHelpers.mjs';
 import {isGroupNode, containedNodeIds, containedCardCount, expandDragIdsWithGroups, groupBoundsForNodes, nextGroupTitle, smartGroupTitle, createGroupNode, resizeGroupRect, marqueeHitsScreenRect, sortNodesForRender, captureGroupMembers, refitGroupsAfterLayout, hiddenByCollapsedGroups, visualGroupRect, outermostLockedGroupFor, enclosingGroupsFor, isBigTitleActive, nextBorderStyle, captureAutoFitOwners, applyAutoFitToNodes, refitAutoFitGroupsForDrop, computeDetachPosition, collectSubtreeIds} from './canvas/groups.mjs';
+import {createDiagramNode, proportionalDiagramSize, diagramPositionForArrow, resizeDiagramNode} from './canvas/diagram.mjs';
+import {DIAGRAM_DRAG_MIME, diagramDropPosition, isDiagramDrag, parseDiagramDragPayload} from './canvas/diagram-drag.mjs';
 import {cameraBounds,cardsInView,connectionInView} from './canvas/visibility.mjs';
 import {PiModelOptions, PiThinkingOptions, parsePiSelection, piSelectionValue} from './components/PiOptions.jsx';
 import {SuggestTextarea} from './components/SuggestTextarea.jsx';
@@ -2111,8 +2113,15 @@ function App() {
         }
       }
 
-      if(!isEditing && !quickThought && onCanvas && selected && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
-        event.preventDefault();const next=directionalNeighbor(selected,event.key,visibleNodes,nodeSizes);
+      if(!isEditing && !quickThought && onCanvas && selected && !event.ctrlKey && !event.metaKey && !event.altKey && (!event.shiftKey||selected.type==='diagram') && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
+        event.preventDefault();
+        if(selected.type==='diagram'){
+          const step=event.shiftKey?50:10;
+          const position=diagramPositionForArrow(selected,event.key,step);
+          if(position)setNodes(items=>items.map(node=>node.id===selected.id?{...node,...position}:node));
+          return;
+        }
+        const next=directionalNeighbor(selected,event.key,visibleNodes,nodeSizes);
         if(next){selectNode(next.id);requestAnimationFrame(()=>worldRef.current?.querySelector(`[data-node-id="${CSS.escape(next.id)}"]`)?.focus({preventScroll:true}));}return;
       }
       if (!isEditing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
@@ -2860,7 +2869,7 @@ function App() {
       : (nodeSizes.get(node.id) || { width: node.manualWidth || 224, height: node.manualHeight || 110 });
     capturePointer(event.currentTarget,event.pointerId);
     resizingRef.current = node.id;
-    setResizing({ axis, id: node.id, x: node.x, y: node.y, isGroup, startX: event.clientX, startY: event.clientY, width: size.width, height: size.height, compact:node.type==='thought'&&!node.attachments?.length });
+    setResizing({ axis, id: node.id, x: node.x, y: node.y, isGroup, isDiagram: node.type==='diagram', startX: event.clientX, startY: event.clientY, width: size.width, height: size.height, compact:node.type==='thought'&&!node.attachments?.length });
   }
 
   function removeConnections(connections = selectedConnections) {
@@ -3067,6 +3076,14 @@ function App() {
           }));
         }
       } else {
+        if(resizing.isDiagram){
+          const deltaX=(event.clientX-resizing.startX)/viewportRef.current.zoom;
+          const deltaY=(event.clientY-resizing.startY)/viewportRef.current.zoom;
+          const size=proportionalDiagramSize(resizing,deltaX,deltaY);
+          if(resizeFramesRef.current) resizeFramesRef.current.enqueue({id:resizing.id,width:size.width,height:size.height});
+          else setNodes(items=>items.map(node=>node.id===resizing.id?resizeDiagramNode(node,size):node));
+          return;
+        }
         const width = Math.max(resizing.compact?48:210, Math.min(720, resizing.width + (resizing.axis==='y'?0:event.clientX - resizing.startX) / viewportRef.current.zoom));
         const height = Math.max(resizing.compact?44:110, Math.min(720, resizing.height + (resizing.axis==='x'?0:event.clientY - resizing.startY) / viewportRef.current.zoom));
         if (typeof resizeFramesRef !== 'undefined' && resizeFramesRef.current) {
@@ -4717,25 +4734,44 @@ function App() {
   }
 
   function handleCanvasDragEnter(event) {
-    if (!isFileDrag(event)) return;
+    if (!isFileDrag(event) && !isDiagramDrag(event.dataTransfer)) return;
     event.preventDefault();
     canvasFileDragDepthRef.current += 1;
     setCanvasFileDragActive(true);
   }
 
   function handleCanvasDragOver(event) {
-    if (!isFileDrag(event)) return;
+    if (!isFileDrag(event) && !isDiagramDrag(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
   }
 
   function handleCanvasDragLeave(event) {
-    if (!isFileDrag(event)) return;
+    if (!isFileDrag(event) && !isDiagramDrag(event.dataTransfer)) return;
     canvasFileDragDepthRef.current = Math.max(0, canvasFileDragDepthRef.current - 1);
     if (!canvasFileDragDepthRef.current) setCanvasFileDragActive(false);
   }
 
   async function handleCanvasDrop(event) {
+    if (isDiagramDrag(event.dataTransfer)) {
+      event.preventDefault();
+      event.stopPropagation();
+      canvasFileDragDepthRef.current = 0;
+      setCanvasFileDragActive(false);
+      const diagram = parseDiagramDragPayload(event.dataTransfer.getData(DIAGRAM_DRAG_MIME));
+      if (!diagram) return;
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const position = diagramDropPosition({ clientX: event.clientX, clientY: event.clientY, rect, viewport: targetViewportRef.current, width: diagram.width, height: diagram.height });
+      if (!position) return;
+      const created = createDiagramNode({ id: `diagram-${crypto.randomUUID?.() || Date.now()}`, diagramSvg: diagram.svg, diagramSource: diagram.source, ...position, width: diagram.width, height: diagram.height });
+      setNodes(items => [...items, created]);
+      selectNode(created.id);
+      setNewNodeId(created.id);
+      if (nodeAnimationTimerRef.current) clearTimeout(nodeAnimationTimerRef.current);
+      nodeAnimationTimerRef.current = window.setTimeout(() => setNewNodeId(null), 520);
+      notify(tr('Diagram added to canvas','Diagram added to canvas'));
+      return;
+    }
     if (!isFileDrag(event)) return;
     event.preventDefault();
     event.stopPropagation();

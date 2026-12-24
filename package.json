@@ -35,12 +35,14 @@
     "@vitejs/plugin-react": "latest",
     "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
+    "mermaid": "12.4.1",
     "react": "latest",
     "react-dom": "latest",
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "smol-toml": "1.9.1",
     "vite": "latest"
   },
   "devDependencies": {

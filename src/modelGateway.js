@@ -1,4 +1,6 @@
 import { LOCAL_PROXY_URL } from './localProxy.js';
+import { anthropicAuthHeaders } from './anthropicAuth.mjs';
+import { characterCount, hardTruncate, nodeContextText, CONTEXT_NODE_TEXT_LIMIT, CONTEXT_TEXT_LIMIT } from './components/contextCompression.mjs';
 
 function imagePayloads(attachments = []) {
   return attachments.filter((item) => item.dataUrl?.startsWith('data:image/')).map((item) => ({ name: item.name, dataUrl: item.dataUrl }));
@@ -73,7 +75,7 @@ export function contextAttachments(nodes, parentId, attachments = [], excludedId
     .filter((attachment) => attachment && !seen.has(attachment.id || `${attachment.name}:${attachment.size}`) && seen.add(attachment.id || `${attachment.name}:${attachment.size}`));
 }
 
-export function contextMessages(nodes, parentId, prompt, attachments = [], excludedIds = [], extraRelations = []) {
+export function buildContextRequest(nodes, parentId, prompt, attachments = [], excludedIds = [], extraRelations = [], options = {}) {
   const path = contextPlan(nodes, parentId, excludedIds, extraRelations);
   const compressedContents = options.compressedContents instanceof Map ? options.compressedContents : new Map();
   const hardTruncatedIds = new Set();
@@ -122,26 +124,10 @@ export function contextMessages(nodes, parentId, prompt, attachments = [], exclu
     compressedIds: [...compressedContents.keys()].filter((id) => path.some(({ node }) => node.id === id)),
     hardTruncatedIds: [...hardTruncatedIds],
   };
-  for (const { node, relation } of path) {
-    const parts = [];
-    if (node.prompt) parts.push(`用户问题：${clipped(node.prompt, '问题上下文')}`);
-    // A title-only idea has no body; its title is the idea.
-    const idea = node.type === 'thought' && !node.content ? node.title : node.content;
-    if (idea) {
-      const content = clipped(idea, '回答上下文');
-      const norm = (value) => String(value || '').trim().replace(/\s+/g, ' ');
-      const heading = node.type === 'thought' && node.content && node.title && norm(node.title) !== norm(node.content) ? `${node.title}\n` : '';
-      if (content) parts.push(node.type === 'thought' ? `用户想法 / 背景：${heading}${content}` : `此前回答：${content}`);
-    }
-    const heldAttachments = (node.attachments || []).filter((attachment) => !attachment.text && !(attachment.dataUrl?.startsWith('data:image/') && (attachment.size || 0) <= 6 * 1024 * 1024));
-    if (heldAttachments.length) parts.push(`历史附件索引（未随本轮重复上传）：${heldAttachments.map((attachment) => attachment.name).join('、')}`);
-    if (parts.length) contextBlocks.push(`【${relation === 'merge' ? '合并上下文' : relation === 'reference' ? '引用上下文' : '继承上下文'} · ${node.title || '历史节点'}】\n${parts.join('\n')}`);
-  }
-  // Keep the transport shape identical for root and branch requests. A few
-  // OpenAI-compatible providers silently stall on mixed user/assistant role
-  // histories, whereas one explicit context-injection user turn is portable.
-  const prefix = contextBlocks.length ? `以下是必须继承的画布上下文，请据此回答，不要忽略最早的想法：\n\n${contextBlocks.join('\n\n---\n\n')}\n\n=== 当前问题 ===\n` : '';
-  return [userMessage(`${prefix}${prompt || '请继续基于上述上下文回答。'}`, contextAttachments(nodes, parentId, attachments, excludedIds, extraRelations))];
+}
+
+export function contextMessages(nodes, parentId, prompt, attachments = [], excludedIds = [], extraRelations = [], options = {}) {
+  return buildContextRequest(nodes, parentId, prompt, attachments, excludedIds, extraRelations, options).messages;
 }
 
 function ollamaMessages(messages) {
@@ -276,12 +262,20 @@ export async function streamOpenAICompatible({ endpoint, apiKey, model, messages
   return complete.trim();
 }
 
-export async function streamAnthropic({ endpoint, apiKey, model, messages, signal, onToken, onThinking }) {
+export async function streamAnthropic({ endpoint, apiKey, authMode = 'api-key', model, messages, chatOptions = {}, signal, onToken, onThinking }) {
   const system = messages.filter((item) => item.role === 'system').map((item) => item.content).join('\n');
   const response = await fetch(`${endpoint.replace(/\/$/, '')}/messages`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, messages: anthropicMessages(messages.filter((item) => item.role !== 'system')), system: system || undefined, max_tokens: 4096, stream: true }), signal,
+    headers: { 'Content-Type': 'application/json', ...anthropicAuthHeaders(apiKey, authMode), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({
+      model,
+      messages: anthropicMessages(messages.filter((item) => item.role !== 'system')),
+      system: system || undefined,
+      // Anthropic-compatible gateways require this field. The previous 4096
+      // default could be consumed entirely by reasoning before text appeared.
+      max_tokens: Number.isInteger(chatOptions.maxTokens) && chatOptions.maxTokens > 0 ? chatOptions.maxTokens : 64000,
+      stream: true,
+    }), signal,
   });
   let complete = '';
   await readSSE(response, signal, (data) => {
@@ -314,7 +308,7 @@ export async function streamGemini({ endpoint, apiKey, model, messages, chatOpti
 async function streamLocalProxy(config) {
   const response = await fetch(`${LOCAL_PROXY_URL}/stream`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endpoint: config.endpoint, format: config.format, apiKey: config.apiKey, model: config.model, messages: config.messages, chatOptions: config.chatOptions }), signal: config.signal,
+    body: JSON.stringify({ endpoint: config.endpoint, format: config.format, apiKey: config.apiKey, authMode: config.authMode, managedProvider: config.managedProvider, model: config.model, messages: config.messages, chatOptions: config.chatOptions }), signal: config.signal,
   });
   let complete = '';
   await readSSE(response, config.signal, (data) => {
@@ -344,7 +338,14 @@ export async function listOllamaModels(endpoint, signal) {
   return (data.models || []).map((item) => item.name);
 }
 
-export async function probeModelProfile({ endpoint, format, apiKey, model, local = false }, { signal, publicWeb = false } = {}) {
+export async function listCCSwitchModels(provider, signal) {
+  const response = await fetch(`${LOCAL_PROXY_URL}/models/ccswitch?provider=${encodeURIComponent(provider)}`, { signal });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `CCSwitch 自动发现失败（${response.status}）`);
+  return data;
+}
+
+export async function probeModelProfile({ endpoint, format, apiKey, authMode, managedProvider, model, local = false }, { signal, publicWeb = false } = {}) {
   if (publicWeb && local) {
     const models = await listOllamaModels(endpoint, signal);
     return { ok: true, endpoint: endpoint.replace(/\/+$/, ''), endpointAdjusted: false, format: 'ollama', formatAdjusted: false, models, model, modelInList: model ? models.includes(model) : null, modelVerified: model ? models.includes(model) : null, latencyMs: 0 };
@@ -352,7 +353,7 @@ export async function probeModelProfile({ endpoint, format, apiKey, model, local
   const response = await fetch(`${LOCAL_PROXY_URL}/models/probe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endpoint, format, apiKey, model, local }),
+    body: JSON.stringify({ endpoint, format, apiKey, authMode, managedProvider, model, local }),
     signal,
   });
   const data = await response.json().catch(() => ({}));

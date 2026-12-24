@@ -13,17 +13,27 @@ export const CanvasCard=memo(function CanvasCard({node,runtime,renderData,uiLang
     onDoubleClick={event=>runtime.current.doubleClick(event,node)}
     onContextMenu={event=>runtime.current.contextMenu(event,node)}>
     {node.type === 'diagram' && typeof node.diagramSvg === 'string' ? (
-      <div
-        className="diagram-node-content"
-        role="img"
-        aria-label={node.title || 'Diagram'}
-      >
-        <img
-          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(node.diagramSvg)}`}
-          alt=""
-          draggable={false}
+      <>
+        <div
+          className="diagram-node-content"
+          role="img"
+          aria-label={node.title || 'Diagram'}
+        >
+          <img
+            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(node.diagramSvg)}`}
+            alt=""
+            draggable={false}
+          />
+        </div>
+        <button
+          type="button"
+          className="diagram-resize-handle"
+          aria-label="Resize diagram proportionally"
+          title="Resize diagram proportionally"
+          onPointerDown={event => runtime.current.actions.beginResize(event,node)}
+          onClick={event => event.stopPropagation()}
         />
-      </div>
+      </>
     ) : (
       <CardContent node={node} view={view} actions={renderData.actions} piModelChoices={renderData.piModelChoices}
         helpers={{...renderData.helpers,shouldShowNodeThinking:()=>showThinking}}

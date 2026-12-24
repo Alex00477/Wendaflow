@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {normalizeWdf,remapNodes} from './document.mjs';import {NodeHistory} from './history.mjs';import {createDiagramNode,deleteDiagramNodes,resizeDiagramNode} from './diagram.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {normalizeWdf,remapNodes} from './document.mjs';import {NodeHistory} from './history.mjs';import {createDiagramNode,deleteDiagramNodes,diagramPositionForArrow,proportionalDiagramSize,resizeDiagramNode} from './diagram.mjs';
 const n=(id,extra={})=>({id,type:'thought',title:id,content:id,x:0,y:0,...extra});
 const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 400"><path d="M0 0h1600v400H0z"/></svg>';
 test('both existing WDF formats and empty canvases round trip',()=>{for(const format of ['wonderful-wdf','branchspace-wdf'])assert.deepEqual(normalizeWdf({format,nodes:[]}).nodes,[]);});
@@ -33,4 +33,19 @@ test('diagram resizing and deletion participate in node history without changing
   const redone=history.redo(restored);assert.equal(redone.find(node=>node.id==='diagram').manualHeight,360);
   assert.deepEqual(deleteDiagramNodes(redone,'card'),redone);
   assert.equal(history.redo(redone).length,1);
+});
+
+test('diagram resizing preserves aspect ratio within supported bounds',()=>{
+  assert.deepEqual(proportionalDiagramSize({width:640,height:400},64,0),{width:704,height:440});
+  assert.deepEqual(proportionalDiagramSize({width:640,height:400},-900,-900),{width:192,height:120});
+  assert.deepEqual(proportionalDiagramSize({width:640,height:400},9000,9000),{width:4800,height:3000});
+});
+
+test('diagram keyboard movement supports all four arrows and ignores unrelated keys',()=>{
+  const node=createDiagramNode({id:'diagram',diagramSvg:svg,x:50,y:60});
+  assert.deepEqual(diagramPositionForArrow(node,'ArrowLeft'),{x:40,y:60});
+  assert.deepEqual(diagramPositionForArrow(node,'ArrowRight',20),{x:70,y:60});
+  assert.deepEqual(diagramPositionForArrow(node,'ArrowUp'),{x:50,y:50});
+  assert.deepEqual(diagramPositionForArrow(node,'ArrowDown'),{x:50,y:70});
+  assert.equal(diagramPositionForArrow(node,'Enter'),null);
 });

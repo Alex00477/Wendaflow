@@ -56,6 +56,34 @@ export function resizeDiagramNode(node, { x = node.x, y = node.y, width, height 
   };
 }
 
+export function proportionalDiagramSize({ width, height }, deltaX, deltaY) {
+  if (![width, height, deltaX, deltaY].every(Number.isFinite) || width <= 0 || height <= 0) {
+    throw new Error('Invalid diagram resize input');
+  }
+  const relativeX = deltaX / width;
+  const relativeY = deltaY / height;
+  const scaleDelta = Math.abs(relativeX) >= Math.abs(relativeY) ? relativeX : relativeY;
+  const minScale = Math.max(DIAGRAM_MIN_WIDTH / width, DIAGRAM_MIN_HEIGHT / height);
+  const maxScale = Math.min(DIAGRAM_MAX_WIDTH / width, DIAGRAM_MAX_HEIGHT / height);
+  const scale = clamp(1 + scaleDelta, minScale, maxScale);
+  return {
+    width: Math.round(width * scale),
+    height: Math.round(height * scale),
+  };
+}
+
+export function diagramPositionForArrow(node, key, step = 10) {
+  if (!isDiagramNode(node)) throw new Error('Expected a diagram node');
+  if (!Number.isFinite(step) || step <= 0) throw new Error('Invalid diagram move step');
+  const direction = {
+    ArrowLeft: { x: -1, y: 0 },
+    ArrowRight: { x: 1, y: 0 },
+    ArrowUp: { x: 0, y: -1 },
+    ArrowDown: { x: 0, y: 1 },
+  }[key];
+  return direction ? { x: node.x + direction.x * step, y: node.y + direction.y * step } : null;
+}
+
 export function deleteDiagramNodes(nodes, ids) {
   const wanted = ids instanceof Set ? ids : new Set(Array.isArray(ids) ? ids : [ids]);
   return nodes.filter((node) => !isDiagramNode(node) || !wanted.has(node.id));

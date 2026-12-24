@@ -9,6 +9,18 @@ import {
 
 export const DIAGRAM_DRAG_MIME = 'application/x-wendaflow-svg';
 
+export function isDiagramDrag(dataTransfer) {
+  return Array.from(dataTransfer?.types || []).includes(DIAGRAM_DRAG_MIME);
+}
+
+export function diagramDropPosition({ clientX, clientY, rect, viewport, width, height }) {
+  if (!rect || !viewport || ![clientX, clientY, rect.left, rect.top, viewport.x, viewport.y, viewport.zoom, width, height].every(Number.isFinite) || viewport.zoom <= 0) return null;
+  return {
+    x: Math.round((clientX - rect.left - viewport.x) / viewport.zoom - width / 2),
+    y: Math.round((clientY - rect.top - viewport.y) / viewport.zoom - height / 2),
+  };
+}
+
 function positiveDimension(value) {
   const parsed = Number.parseFloat(String(value ?? ''));
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;

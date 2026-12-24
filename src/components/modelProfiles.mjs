@@ -33,6 +33,55 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function migrateCCSwitchProfile(profile) {
+  if (!isPlainObject(profile) || profile.managedProvider) return profile;
+  let url;
+  try { url = new URL(String(profile.endpoint || '')); } catch { return profile; }
+  const isLoopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  const name = String(profile.name || '').toLowerCase();
+  if (!isLoopback || url.port !== '15721' || !name.includes('ccswitch')) return profile;
+  if (profile.format === 'anthropic' && name.includes('claude') && /\/claude-desktop\/?$/i.test(url.pathname)) {
+    return { ...profile, endpoint: `${url.origin}${url.pathname.replace(/\/+$/, '')}/v1`, model: '', apiKey: '', authMode: 'bearer', managedProvider: 'ccswitch-claude' };
+  }
+  if (profile.format === 'responses' && /\/v1\/?$/i.test(url.pathname)
+    && ((name.includes('ccswitch') && name.includes('codex')) || profile.apiKey === 'PROXY_MANAGED')) {
+    // Older saved connections may have an empty API key and no managedProvider
+    // marker. Recognize them by their loopback gateway and label so startup
+    // discovery can replace the single placeholder with the active model list.
+    return { ...profile, endpoint: `${url.origin}${url.pathname.replace(/\/+$/, '')}`, apiKey: 'PROXY_MANAGED', authMode: 'api-key', managedProvider: 'ccswitch-codex', useLocalProxy: true };
+  }
+  return profile;
+}
+
+export function buildCCSwitchModelProfiles(existingProfiles, result, provider, defaultName) {
+  const oldByModel = new Map((Array.isArray(existingProfiles) ? existingProfiles : [])
+    .filter((profile) => profile?.managedProvider === provider)
+    .map((profile) => [profile.model, profile]));
+  return (Array.isArray(result?.models) ? result.models : []).map(({ id: modelId, label }) => {
+    const old = oldByModel.get(modelId);
+    const suffix = encodeURIComponent(modelId).replace(/%/g, '_');
+    // Keep the catalog's provider suffix intact; only shorten GPT model names.
+    const nativeLabel = String(label || modelId).trim().replace(/API[-\s]*(\d+)/gi, 'API $1');
+    const name = nativeLabel.replace(/^gpt-([^（(]+)/i, (_, modelName) =>
+      modelName.trim().split('-').filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' '));
+    const oldName = String(old?.name || '').trim();
+    const generatedName = !oldName || oldName === defaultName || oldName.startsWith(defaultName + ' ·');
+    const displayName = provider === 'ccswitch-codex'
+      ? (generatedName ? name : old.name)
+      : (old?.name || (label && label !== modelId ? defaultName + ' · ' + label : defaultName));
+    return {
+      ...(old || {}),
+      id: old?.id || `ccswitch-${provider}-${suffix}`,
+      name: displayName,
+      format: result.format, endpoint: result.endpoint, model: modelId,
+      apiKey: provider === 'ccswitch-codex' ? 'PROXY_MANAGED' : '',
+      authMode: provider === 'ccswitch-claude' ? 'bearer' : 'api-key',
+      managedProvider: provider, useLocalProxy: true,
+      chatOptions: old?.chatOptions || { thinking: false, reasoning: 'none', temperature: 0.7 },
+    };
+  });
+}
+
 /**
  * Load saved local (Ollama) model profiles.
  * - Any saved Array (including `[]` after the user deletes the last local model)
@@ -59,10 +108,10 @@ export function loadLocalProfiles(storage) {
 export function loadCloudProfiles(storage, legacySessionStorage = null) {
   const saved = readJson(storage, 'branchspace-cloud-profiles')
     ?? readJson(legacySessionStorage, 'branchspace-cloud-profiles');
-  if (Array.isArray(saved)) return saved;
+  if (Array.isArray(saved)) return saved.map(migrateCCSwitchProfile);
   const legacy = readJson(storage, 'branchspace-cloud')
     ?? readJson(legacySessionStorage, 'branchspace-cloud');
-  if (isPlainObject(legacy)) return [{ ...DEFAULT_CLOUD, ...legacy }];
+  if (isPlainObject(legacy)) return [migrateCCSwitchProfile({ ...DEFAULT_CLOUD, ...legacy })];
   return [DEFAULT_CLOUD];
 }
 

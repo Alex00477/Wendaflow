@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DIAGRAM_DRAG_MIME, diagramIntrinsicSize, parseDiagramDragPayload } from './diagram-drag.mjs';
+import { DIAGRAM_DRAG_MIME, diagramDropPosition, diagramIntrinsicSize, isDiagramDrag, parseDiagramDragPayload } from './diagram-drag.mjs';
 
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 400"><path d="M0 0h1600v400H0z"/></svg>';
 
@@ -26,4 +26,22 @@ test('ordinary text, URLs, incomplete SVG and unknown sources are not diagrams',
   }
   assert.equal(parseDiagramDragPayload(JSON.stringify({ svg, source: 'url' })), null);
   assert.equal(parseDiagramDragPayload(JSON.stringify({ svg: '<svg></svg><script/>', source: 'svg' })), null);
+});
+
+test('only the dedicated MIME type activates a diagram drop', () => {
+  assert.equal(isDiagramDrag({ types: [DIAGRAM_DRAG_MIME] }), true);
+  assert.equal(isDiagramDrag({ types: ['text/plain', 'text/uri-list', 'Files'] }), false);
+  assert.equal(isDiagramDrag(null), false);
+});
+
+test('diagram drop placement converts screen coordinates to centered world coordinates', () => {
+  assert.deepEqual(diagramDropPosition({
+    clientX: 500,
+    clientY: 340,
+    rect: { left: 100, top: 40 },
+    viewport: { x: 20, y: -10, zoom: 2 },
+    width: 200,
+    height: 100,
+  }), { x: 90, y: 105 });
+  assert.equal(diagramDropPosition({ clientX: 1, clientY: 1, rect: null, viewport: {}, width: 10, height: 10 }), null);
 });
