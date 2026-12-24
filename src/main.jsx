@@ -34,6 +34,7 @@ import {ParallelModelPicker, buildParallelModelItems, pruneParallelSelection} fr
 import { DEFAULT_CUSTOM_THEME, customThemeVars, normalizeCustomTheme } from './themes/custom-theme.mjs';
 import { resolveThemeAttributes } from './themes/themeMeta.mjs';
 import { LONG_PRESS_MS, shouldCancelLongPress, computeKeyboardInset, computeVisualViewportLayout, isKeyboardOpen, computeMobileFocusViewport, shouldTouchPanFromCard, updatePanVelocity, stepPanInertia } from './components/mobileViewport.mjs';
+import { isScrollableDiagramTouchTarget, resolveDiagramWheelAction } from './components/mermaidScroll.mjs';
 // Themes that were removed, and the closest one that replaces a saved choice of them.
 const RETIRED_THEMES = { sage: 'fog', paper: 'notebook', midnight: 'obsidian', graphite: 'obsidian', starlight: 'obsidian' };
 import {ExitAnimated} from './components/useExitAnimation.js';
@@ -1495,6 +1496,9 @@ function App() {
     const down = (event) => {
       if (event.pointerType !== 'touch') return;
       const target = event.target instanceof Element ? event.target : null;
+      // A wide rendered diagram owns one-finger horizontal scrolling; keep the
+      // browser's native scroll gesture instead of starting a canvas pan/pinch.
+      if (isScrollableDiagramTouchTarget(target)) return;
       // Leave composers, editors, buttons, links, resize/fork handles, and group toolbars completely alone.
       if (target?.closest('.composer, .inline-node-editor, .quick-thought-editor, .group-toolbar, .group-resize-handle, .resize-handle, .fork-button, .relation-handle, .collapse-button, .multi-selection-bar, .line-selection-menu, .mobile-dock, .mobile-select-banner, button, a, input, textarea, select, label')) {
         return;
@@ -1770,6 +1774,7 @@ function App() {
     // Prevent mobile Safari / WebView / Chrome pull-to-refresh or rubber-banding from
     // cancelling active touch pans anywhere over the canvas surface.
     const onTouchMove = (event) => {
+      if (isScrollableDiagramTouchTarget(event.target)) return;
       if (event.cancelable && !event.target?.closest?.('.composer, .inline-node-editor, .quick-thought-editor, input, textarea, select')) {
         event.preventDefault();
       }
@@ -2783,6 +2788,7 @@ function App() {
     if(event.button===1 || (event.button===0&&quickSpace.current)) {beginPan(event,true);return;}
     if (event.button !== 0) return;
     if (event.target.closest('button, input, textarea, select, a')) return;
+    if (isScrollableDiagramTouchTarget(event.target)) return;
     const lockedOwner = typeof outermostLockedGroupFor === 'function' ? outermostLockedGroupFor(node.id, nodes, nodeSizes) : null;
     if (event.pointerType === 'touch') {
       const targetNode = lockedOwner || node;
@@ -2865,12 +2871,19 @@ function App() {
     event.nativeEvent?.stopImmediatePropagation?.();
   }
 
-  // Wheel over a card's text: only a card whose content actually scrolls keeps the wheel (so reading a long
-  // answer never zooms by surprise); anywhere else, and with Ctrl / a pinch, the canvas zooms as usual.
+  // Wheel over a card's text: only a card whose content actually scrolls (or a wide
+  // diagram with its own local horizontal scroller) keeps the wheel, so reading a long
+  // answer never zooms by surprise. A plain vertical mouse wheel over a wide diagram in
+  // a card without vertical travel pans the diagram horizontally; Ctrl / pinch still
+  // reaches the canvas zoom handler.
   function handleCardWheel(event) {
-    if (event.ctrlKey || event.metaKey) return;
-    const el = event.currentTarget;
-    if (el && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) handleContentWheel(event);
+    const action = resolveDiagramWheelAction(event, event.currentTarget);
+    if (!action) return;
+    if (action.type === 'horizontal-scroll') {
+      event.preventDefault();
+      action.scroller.scrollLeft += action.delta;
+    }
+    handleContentWheel(event);
   }
 
   function beginResize(event, node, axis = 'both') {

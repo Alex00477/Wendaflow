@@ -131,23 +131,47 @@
   max-width: 100%;
   margin: 10px 0;
   padding: 10px;
-  overflow-x: auto;
+  /* The diagram child is the single horizontal scrollport; the figure itself
+     must never widen the card, chat column or thread panel. */
+  overflow: hidden;
   border: 0.5px solid var(--wf-code-border);
   border-radius: 12px;
   background: #fff;
 }
 
 .wf-mermaid-diagram {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
 }
 
+/* Keep Mermaid's natural intrinsic width. Capping the SVG at 100% (or letting
+   Mermaid emit width="100%") compresses wide graphs and leaves nothing to scroll. */
 .wf-mermaid-diagram svg {
   display: block;
+  flex: none;
   width: auto;
-  max-width: 100%;
+  min-width: max-content;
+  max-width: none;
   height: auto;
   margin: 0 auto;
+}
+
+/* mobile.css locks touch-action on every node descendant for custom canvas
+   panning. A wide diagram is the local exception: its scrollport owns the
+   one-finger drag so the full graph can be reached on touch screens. */
+:root .app-shell .canvas .node .wf-mermaid-diagram,
+:root .app-shell .canvas .node .wf-mermaid-diagram svg,
+:root .app-shell .canvas .node .wf-mermaid-diagram svg *,
+:root .app-shell .canvas .node .markdown-content:has(.wf-mermaid-block) {
+  touch-action: pan-x pan-y;
 }
 
 .wf-mermaid-source {

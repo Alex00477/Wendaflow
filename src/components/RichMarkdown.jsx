@@ -9,6 +9,7 @@ import {
 } from "../canvas/canvasLinks.mjs";
 import { isCompleteSvg, normalizeStandaloneSvgs, sanitizeSvgMarkup } from "./svgMarkdown.mjs";
 import { renderMermaid } from "./mermaidMarkdown.mjs";
+import { startDiagramDrag } from "./diagramDragSource.mjs";
 import "./rich-markdown.css";
 
 function safeUrlTransform(url) {
@@ -89,7 +90,9 @@ function SvgBlock({ raw, tr }) {
         className="wf-svg-image"
         src={src}
         alt={tr ? tr("生成的 SVG 图", "Generated SVG diagram") : "Generated SVG diagram"}
-        draggable={false}
+        draggable
+        data-diagram-source="svg"
+        onDragStart={(event) => startDiagramDrag(event, { svg: safeSvg, source: "svg" })}
       />
       <details className="wf-svg-source">
         <summary>{tr ? tr("查看 SVG 源码", "View SVG source") : "View SVG source"}</summary>
@@ -126,6 +129,9 @@ function MermaidBlock({ raw, tr }) {
         className="wf-mermaid-diagram"
         role="img"
         aria-label={tr ? tr("生成的 Mermaid 图", "Generated Mermaid diagram") : "Generated Mermaid diagram"}
+        draggable
+        data-diagram-source="mermaid"
+        onDragStart={(event) => startDiagramDrag(event, { svg: result.svg, source: "mermaid" })}
         dangerouslySetInnerHTML={{ __html: result.svg }}
       />
       <details className="wf-mermaid-source">
