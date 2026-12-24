@@ -1,7 +1,8 @@
 /* Text ideas size to their content, independently of answer-card previews. */
 .node.thought.text-thought:not(.inline-editing) {
   box-sizing: border-box;
-  display: block;
+  display: flex;
+  flex-direction: column;
   width: max-content;
   max-width: 480px;
   min-width: 0;
@@ -9,10 +10,12 @@
   min-height: 0;
   padding: 10px 14px;
   border-radius: 8px;
-  overflow: visible;
+  overflow: hidden;
 }
 .node.thought.text-thought > h2 {
   position: static;
+  flex: 0 1 auto;
+  min-height: 0;
   margin: 0;
   max-height: none;
   font-size: 16px;
@@ -20,27 +23,33 @@
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  overflow: auto;
+  overscroll-behavior: contain;
   text-wrap: initial;
   transform: none;
   -webkit-line-clamp: unset;
 }
 .node.thought.text-thought > .markdown-content {
   position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
   width: auto;
-  max-width: none;
+  max-width: 100%;
   height: auto;
   max-height: none;
   margin: 6px 0 0;
   opacity: 1;
   transform: none;
+  overflow: auto;
   overflow-wrap: anywhere;
 }
 .node.thought.text-thought > .markdown-content:empty { display: none; }
 
-/* Keep controls outside the text rather than reserving empty space for them. */
-.node.thought.text-thought > .collapse-button { left: -12px; }
-.node.thought.text-thought > .relation-handle { left: -12px; bottom: -12px; }
-.node.thought.text-thought > .fork-button { right: -12px; }
+/* Content is clipped to the card, so its edge controls also stay inside. */
+.node.thought.text-thought > .collapse-button { left: 7px; }
+.node.thought.text-thought > .relation-handle { left: 7px; bottom: 17px; }
+.node.thought.text-thought > .fork-button { right: 7px; }
 .node.thought.text-thought > .node-tags { margin: 6px 0 0; }
 
 /* A single compact surface while typing; no duplicate card or exposed handles. */
@@ -86,16 +95,16 @@
 
 /* Manual sizes override automatic content sizing, including plain text cards. */
 .node.thought.text-thought.manual-size:not(.inline-editing) {width:var(--full-width);max-width:720px;height:var(--full-height);min-width:48px;min-height:44px;}
-.node.thought.text-thought.manual-size > h2 {max-height:100%;overflow:auto;overscroll-behavior:contain;}
-.node.thought.text-thought.manual-size > .markdown-content {max-height:100%;overflow:auto;}
+.node.thought.text-thought.manual-size > h2 {min-height:0;overflow:auto;overscroll-behavior:contain;}
+.node.thought.text-thought.manual-size > .markdown-content {height:auto;min-height:0;max-height:none;overflow:auto;}
 .node.thought .image-attachment > span[hidden],.node.thought h2[hidden] {display:none!important;}
 .media-thought-editor {max-width:720px;}
 .quick-editor-images {display:grid;gap:8px;margin-top:10px;}
 .quick-editor-images img {display:block;width:100%;max-height:360px;object-fit:contain;border-radius:6px;}
 .node.thought .image-attachment img {display:block;}
-/* Image ideas show the whole image instead of a short answer-card scrollbox. */
+/* Image ideas preserve the image's aspect ratio inside the card's scroller. */
 .node.thought.full:not(.text-thought):not(.manual-size):not(.inline-editing) {box-sizing:border-box;width:var(--full-width,320px);min-height:0;height:auto;padding:12px;border-radius:10px;}
-.node.thought.full:not(.manual-size)>.markdown-content {height:auto;max-height:none;overflow:visible;transform:none;opacity:1;}
+.node.thought.full:not(.manual-size)>.markdown-content {transform:none;opacity:1;}
 .node.thought .image-attachment {border:0;background:transparent;border-radius:6px;}
 .node.thought .node-attachments img {height:auto;max-height:360px;object-fit:contain;border-radius:6px;background:transparent;}
 .node.thought:has(>h2[hidden]) .node-attachments {margin-top:0;}

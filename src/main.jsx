@@ -1998,6 +1998,11 @@ function App() {
       for(const entry of entries){const id=entry.target.dataset.nodeId;if(!id || !entry.target.isConnected || entry.target.dataset.nodeType==='group')continue;
         const width=entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
         const height=entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        // Use the rendered card width rather than a model/content estimate.
+        // Only width changes write the cap, avoiding height-observer feedback.
+        if(width>0 && entry.target.style.getPropertyValue('--node-window-height')!==`${width}px`){
+          entry.target.style.setProperty('--node-window-height',`${width}px`);
+        }
         const old=nodeSizesRef.current.get(id);
         if(!old || Math.abs(old.width-width)>.5 || Math.abs(old.height-height)>.5){nodeSizesRef.current.set(id,{width,height});changed.push(id);}
       }

@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
+import React, { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { normalizeMathDelimiters } from "./markdownMath.mjs";
@@ -8,6 +8,7 @@ import {
   transformWikiLinks,
 } from "../canvas/canvasLinks.mjs";
 import { isCompleteSvg, normalizeStandaloneSvgs, sanitizeSvgMarkup } from "./svgMarkdown.mjs";
+import { renderMermaid } from "./mermaidMarkdown.mjs";
 import "./rich-markdown.css";
 
 function safeUrlTransform(url) {
@@ -98,7 +99,44 @@ function SvgBlock({ raw, tr }) {
   );
 }
 
-function CodeBlock({ language, raw, tr }) {
+function MermaidBlock({ raw, tr }) {
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, "-");
+  const [result, setResult] = useState(() => ({ source: raw, svg: null, failed: false }));
+
+  useEffect(() => {
+    let alive = true;
+    setResult({ source: raw, svg: null, failed: false });
+    void renderMermaid(`wf-mermaid-${id}`, raw)
+      .then((svg) => {
+        if (alive) setResult({ source: raw, svg, failed: false });
+      })
+      .catch(() => {
+        if (alive) setResult({ source: raw, svg: null, failed: true });
+      });
+    return () => { alive = false; };
+  }, [id, raw]);
+
+  if (result.source !== raw || result.failed || !result.svg) {
+    return <CodeBlock language="mermaid" raw={raw} tr={tr} renderMermaidPreview={false} />;
+  }
+
+  return (
+    <figure className="wf-mermaid-block" onPointerDown={(event) => event.stopPropagation()}>
+      <div
+        className="wf-mermaid-diagram"
+        role="img"
+        aria-label={tr ? tr("生成的 Mermaid 图", "Generated Mermaid diagram") : "Generated Mermaid diagram"}
+        dangerouslySetInnerHTML={{ __html: result.svg }}
+      />
+      <details className="wf-mermaid-source">
+        <summary>{tr ? tr("查看 Mermaid 源码", "View Mermaid source") : "View Mermaid source"}</summary>
+        <CodeBlock language="mermaid" raw={raw} tr={tr} renderMermaidPreview={false} />
+      </details>
+    </figure>
+  );
+}
+
+function CodeBlock({ language, raw, tr, renderMermaidPreview = true }) {
   const [copied, setCopied] = useState(false);
   const [highlighter, setHighlighter] = useState(() => cachedHighlighter);
 
@@ -133,7 +171,9 @@ function CodeBlock({ language, raw, tr }) {
   const copyLabel = tr ? tr("复制代码", "Copy code") : "Copy code";
   const copiedLabel = tr ? tr("已复制", "Copied") : "Copied";
 
-  if ((language || "").toLowerCase() === "svg") return <SvgBlock raw={raw} tr={tr} />;
+  const normalizedLanguage = (language || "").toLowerCase().trim();
+  if (normalizedLanguage === "svg") return <SvgBlock raw={raw} tr={tr} />;
+  if (renderMermaidPreview && normalizedLanguage === "mermaid") return <MermaidBlock raw={raw} tr={tr} />;
 
   return (
     <div

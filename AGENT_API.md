@@ -109,7 +109,7 @@ npm run app
 
 conversationId 在本对话第一次调用时生成一个简短且唯一的字符串，之后始终复用。turnId 从 turn-1 开始，后续按 append_turn 返回的 sequence 递增。工具调用重试时，必须复用同一个 conversationId、turnId 和原始内容，不能为重试生成新 turnId。不要调用 ask 来代替 append_turn，因为 ask 会另行调用模型。
 
-图表必须包含在 assistantMessage 的 Markdown 正文中。若你在 Claude Desktop 中制作了 Artifact，请把图表源码也放进回答，不要只写“见上方 Artifact”。为了让 Wendaflow 当前的 SVG 渲染器能显示，请优先把完整 SVG 放进 svg 代码块；也可直接输出完整的独立 SVG。不要删减或改写源码。Mermaid 源码也会原样保存，但若要保证图形预览，请使用 SVG。
+图表必须包含在 assistantMessage 的 Markdown 正文中。若你在 Claude Desktop 中制作了 Artifact，请把图表源码也放进回答，不要只写“见上方 Artifact”。为保证预览，完整 SVG 可放入 `svg` 代码块，也可直接输出完整的独立 SVG。Mermaid 流程图可放入以 `flowchart TB` 开头的 `mermaid` 代码块。不要删减或改写源码。
 
 默认把新节点接在本 conversationId 最近一次 append_turn 创建的节点后面。如果用户明确要求从更早的轮次分支，先用 get_canvas 找到那一轮节点，再把它的 id 作为 parentNodeId 传给 append_turn。工具失败时不要声称已同步成功；用相同 turnId 重试。
 ~~~

@@ -35,6 +35,7 @@
     "@vitejs/plugin-react": "latest",
     "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
+    "mermaid": "12.4.1",
     "react": "latest",
     "react-dom": "latest",
     "react-markdown": "^10.1.0",
