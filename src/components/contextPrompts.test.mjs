@@ -7,6 +7,7 @@ import {
   loadContextPrompts,
   normalizeContextPrompts,
   snapshotContextPrompt,
+  snapshotContextPrompts,
 } from './contextPrompts.mjs';
 
 test('prompt defaults are returned without replacing saved user configuration', () => {
@@ -45,4 +46,9 @@ test('selected context presets reach single and parallel send assembly', () => {
   assert.match(main, /node\.contextPromptPreset\)\);/);
   assert.match(main, /contextPromptPreset,\s*\n\s*\};/);
   assert.match(main, /next\.contextPromptPreset\);/);
+});
+
+test('nested prompt groups flatten in configured order and selections persist', () => {
+  const nested = normalizeContextPrompts([{ id: 'g', type: 'group', name: 'Group', children: [{ id: 'p1', name: 'First', content: 'one' }, { id: 'sub', type: 'group', name: 'Sub', children: [{ id: 'p2', name: 'Second', content: 'two' }] }] }]);
+  assert.deepEqual(snapshotContextPrompts(nested, ['p2', 'p1']).map((item) => item.content), ['one', 'two']);
 });

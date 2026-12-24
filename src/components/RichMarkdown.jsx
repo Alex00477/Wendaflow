@@ -10,6 +10,7 @@ import {
 import { isCompleteSvg, normalizeStandaloneSvgs, sanitizeSvgMarkup } from "./svgMarkdown.mjs";
 import { renderMermaid } from "./mermaidMarkdown.mjs";
 import { startDiagramDrag } from "./diagramDragSource.mjs";
+import { svgToDataUrl } from "./svgDataUrl.mjs";
 import "./rich-markdown.css";
 
 function safeUrlTransform(url) {
@@ -83,7 +84,7 @@ function SvgBlock({ raw, tr }) {
   if (!safeSvg) {
     return <CodeBlock language="" raw={raw} tr={tr} />;
   }
-  const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safeSvg);
+  const src = svgToDataUrl(safeSvg);
   return (
     <figure className="wf-svg-block" onPointerDown={(event) => event.stopPropagation()}>
       <img

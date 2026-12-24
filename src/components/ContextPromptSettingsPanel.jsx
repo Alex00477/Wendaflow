@@ -1,43 +1,15 @@
 import React from 'react';
 import { Button, Field, Page } from './settings/ui.jsx';
 
+function patchTree(items, id, patch) { return items.map((item) => item.id === id ? { ...item, ...patch } : item.type === 'group' ? { ...item, children: patchTree(item.children || [], id, patch) } : item); }
+function appendChild(items, id, child) { return items.map((item) => item.id === id && item.type === 'group' ? { ...item, children: [...(item.children || []), child] } : item.type === 'group' ? { ...item, children: appendChild(item.children || [], id, child) } : item); }
+function removeTree(items, id) { return items.filter((item) => item.id !== id).map((item) => item.type === 'group' ? { ...item, children: removeTree(item.children || [], id) } : item); }
+function makeId(prefix, count) { return globalThis.crypto?.randomUUID?.() || `${prefix}-${Date.now()}-${count}`; }
+function PromptEditor({ item, depth, onChange, onDelete, onAddChild, tr }) {
+  return <article className="sx-group" style={{ marginLeft: `${depth * 18}px` }}><div className="sx-group-head"><Field label={item.type === 'group' ? tr('Group name', 'Group name') : tr('Name', 'Name')}><input className="sx-input" value={item.name} onChange={(event) => onChange(item.id, { name: event.target.value })} /></Field><Button onClick={() => onDelete(item.id)}>{tr('Delete', 'Delete')}</Button>{item.type === 'group' && <><Button onClick={() => onAddChild(item.id, 'group')}>{tr('Add prompt', 'Add prompt')}</Button><Button onClick={() => onAddChild(item.id, 'prompt')}>{tr('Add prompt', 'Add prompt')}</Button></>}</div>{item.type === 'prompt' ? <Field label={tr('Prompt content', 'Prompt content')}><textarea className="sx-input" rows={5} value={item.content} onChange={(event) => onChange(item.id, { content: event.target.value })} /></Field> : <div>{(item.children || []).map((child) => <PromptEditor key={child.id} item={child} depth={depth + 1} onChange={onChange} onDelete={onDelete} onAddChild={onAddChild} tr={tr} />)}</div>}</article>;
+}
 export function ContextPromptSettingsPanel({ prompts, onChange, tr }) {
-  function update(id, patch) {
-    onChange(prompts.map((prompt) => prompt.id === id ? { ...prompt, ...patch } : prompt));
-  }
-
-  function addPrompt() {
-    const id = globalThis.crypto?.randomUUID?.() || `context-prompt-${Date.now()}-${prompts.length}`;
-    onChange([...prompts, { id, name: tr('新提示词', 'New prompt'), content: '' }]);
-  }
-
-  return (
-    <Page
-      title={tr('上下文提示词', 'Context prompts')}
-      description={tr('创建可在上下文组装中选择的提示词。空选择不会添加额外内容。', 'Create prompts to select during context assembly. No selection adds no extra text.')}
-    >
-      <div className="sx-group">
-        <div className="sx-group-head">
-          <div><strong>{tr('可用提示词', 'Available prompts')}</strong></div>
-          <Button kind="primary" onClick={addPrompt}>{tr('添加提示词', 'Add prompt')}</Button>
-        </div>
-        <div className="sx-group-body">
-          {prompts.map((prompt) => (
-            <article className="sx-group" key={prompt.id}>
-              <div className="sx-group-head">
-                <Field label={tr('名称', 'Name')}>
-                  <input className="sx-input" value={prompt.name} onChange={(event) => update(prompt.id, { name: event.target.value })} />
-                </Field>
-                <Button onClick={() => onChange(prompts.filter((item) => item.id !== prompt.id))}>{tr('删除', 'Delete')}</Button>
-              </div>
-              <Field label={tr('提示词内容', 'Prompt content')}>
-                <textarea className="sx-input" rows={5} value={prompt.content} onChange={(event) => update(prompt.id, { content: event.target.value })} />
-              </Field>
-            </article>
-          ))}
-          {!prompts.length && <p>{tr('尚无提示词。', 'No prompts configured.')}</p>}
-        </div>
-      </div>
-    </Page>
-  );
+  const addPrompt = () => onChange([...prompts, { id: makeId('context-prompt', prompts.length), type: 'prompt', name: tr('New prompt', 'New prompt'), content: '' }]);
+  const addGroup = () => onChange([...prompts, { id: makeId('context-group', prompts.length), type: 'group', name: tr('New prompt', 'New prompt'), children: [] }]);
+  return <Page title={tr('Context prompts', 'Context prompts')} description={tr('Create prompts to select during context assembly. No selection adds no extra text.', 'Create prompts to select during context assembly. No selection adds no extra text.')}><div className="sx-group"><div className="sx-group-head"><strong>{tr('Available prompts', 'Available prompts')}</strong><span><Button kind="primary" onClick={addGroup}>{tr('Add prompt', 'Add prompt')}</Button><Button onClick={addPrompt}>{tr('Add prompt', 'Add prompt')}</Button></span></div><div className="sx-group-body">{prompts.map((item) => <PromptEditor key={item.id} item={item} depth={0} onChange={(id, patch) => onChange(patchTree(prompts, id, patch))} onDelete={(id) => onChange(removeTree(prompts, id))} onAddChild={(parentId, type) => onChange(appendChild(prompts, parentId, type === 'group' ? { id: makeId('context-group', prompts.length), type: 'group', name: tr('New prompt', 'New prompt'), children: [] } : { id: makeId('context-prompt', prompts.length), type: 'prompt', name: tr('New prompt', 'New prompt'), content: '' }))} tr={tr} />)}{!prompts.length && <p>{tr('No prompts configured.', 'No prompts configured.')}</p>}</div></div></Page>;
 }

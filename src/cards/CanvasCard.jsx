@@ -1,6 +1,7 @@
 import React, {memo} from 'react';
 import {CardContent} from './CardContent.jsx';
 import {sameCardProps} from '../canvas/visibility.mjs';
+import {svgToDataUrl} from '../components/svgDataUrl.mjs';
 
 // All visual dependencies are explicit. Event dispatch uses the latest parent
 // commit, so memoized cards never retain old selection, mode or editor state.
@@ -20,7 +21,7 @@ export const CanvasCard=memo(function CanvasCard({node,runtime,renderData,uiLang
           aria-label={node.title || 'Diagram'}
         >
           <img
-            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(node.diagramSvg)}`}
+            src={svgToDataUrl(node.diagramSvg)}
             alt=""
             draggable={false}
           />

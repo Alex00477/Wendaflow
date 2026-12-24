@@ -1,4 +1,5 @@
 export const CONTEXT_PROMPTS_STORAGE_KEY = 'wendaflow-context-prompts';
+export const CONTEXT_PROMPT_SELECTION_STORAGE_KEY = 'wendaflow-context-prompt-selection';
 
 export const DEFAULT_CONTEXT_PROMPTS = Object.freeze([
   Object.freeze({ id: 'clear-explanation', name: 'Clear explanation', content: 'Explain the answer clearly and directly. Define specialized terms when they first appear.' }),
@@ -15,30 +16,53 @@ function uniqueId(candidate, usedIds, index) {
   return id;
 }
 
+function normalizeItem(item, usedIds, index, parentId = null) {
+  const id = uniqueId(item?.id, usedIds, index);
+  const type = item?.type === 'group' || Array.isArray(item?.children) ? 'group' : 'prompt';
+  const result = {
+    id,
+    type,
+    name: typeof item?.name === 'string' ? item.name : '',
+    parentId: typeof item?.parentId === 'string' ? item.parentId : parentId,
+  };
+  if (type === 'group') result.children = (Array.isArray(item.children) ? item.children : []).filter(Boolean).map((child, childIndex) => normalizeItem(child, usedIds, childIndex, id));
+  else return { id, name: result.name, content: typeof item?.content === 'string' ? item.content : '' };
+  return result;
+}
+
 export function normalizeContextPrompts(value) {
-  if (!Array.isArray(value)) return DEFAULT_CONTEXT_PROMPTS.map((prompt) => ({ ...prompt }));
+  const source = Array.isArray(value) ? value : DEFAULT_CONTEXT_PROMPTS;
   const usedIds = new Set();
-  return value
-    .filter((prompt) => prompt && typeof prompt === 'object')
-    .map((prompt, index) => ({
-      id: uniqueId(prompt.id, usedIds, index),
-      name: typeof prompt.name === 'string' ? prompt.name : '',
-      content: typeof prompt.content === 'string' ? prompt.content : '',
-    }));
+  return source.filter((item) => item && typeof item === 'object').map((item, index) => normalizeItem(item, usedIds, index));
+}
+
+export function flattenContextPrompts(items, output = []) {
+  for (const item of items || []) {
+    if (item?.type === 'group') flattenContextPrompts(item.children, output);
+    else if (item?.id) output.push(item);
+  }
+  return output;
 }
 
 export function loadContextPrompts(storage) {
   try {
     const saved = storage?.getItem(CONTEXT_PROMPTS_STORAGE_KEY);
-    return saved === null || saved === undefined
-      ? DEFAULT_CONTEXT_PROMPTS.map((prompt) => ({ ...prompt }))
-      : normalizeContextPrompts(JSON.parse(saved));
-  } catch {
-    return DEFAULT_CONTEXT_PROMPTS.map((prompt) => ({ ...prompt }));
-  }
+    return saved === null || saved === undefined ? normalizeContextPrompts(DEFAULT_CONTEXT_PROMPTS) : normalizeContextPrompts(JSON.parse(saved));
+  } catch { return normalizeContextPrompts(DEFAULT_CONTEXT_PROMPTS); }
+}
+
+export function loadContextPromptSelection(storage) {
+  try {
+    const value = JSON.parse(storage?.getItem(CONTEXT_PROMPT_SELECTION_STORAGE_KEY) || '[]');
+    return Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [];
+  } catch { return []; }
+}
+
+export function snapshotContextPrompts(prompts, selectedIds) {
+  const wanted = new Set(Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []);
+  return flattenContextPrompts(prompts).filter((prompt) => wanted.has(prompt.id)).map(({ id, name, content }) => ({ id, name, content }));
 }
 
 export function snapshotContextPrompt(prompts, selectedId) {
-  const selected = prompts.find((prompt) => prompt.id === selectedId);
-  return selected ? { id: selected.id, name: selected.name, content: selected.content } : null;
+  return snapshotContextPrompts(prompts, selectedId ? [selectedId] : [])[0] || null;
 }
