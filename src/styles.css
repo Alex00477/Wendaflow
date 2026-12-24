@@ -196,6 +196,9 @@ button { -webkit-appearance: none; appearance: none; color: inherit; }
 .connection.deleting { animation: line-delete .24s var(--ease-in) both; }
 
 .node { position: absolute; width: 224px; min-height: 110px; padding: 14px 15px; border: 1px solid rgba(255,255,255,.52); border-radius: 15px; background: var(--node-tint, rgba(255, 255, 255, .66)); box-shadow: 0 5px 18px rgba(29, 48, 39, .045); backdrop-filter: blur(9px) saturate(118%); contain: layout style; cursor: pointer; transform-origin: 0 0; interpolate-size: allow-keywords; transition: transform .42s var(--ease-out), width .34s var(--ease-out), min-height .34s var(--ease-out), height .34s var(--ease-out), opacity .16s var(--ease-out), box-shadow .18s var(--ease-out), border-color .18s var(--ease-out), background-color .18s var(--ease-out); user-select: none; }
+.node.diagram { padding: 0; overflow: hidden; background: rgba(255,255,255,.92); }
+.diagram-node-content { display: grid; width: 100%; height: 100%; min-width: 0; min-height: 0; place-items: center; pointer-events: none; }
+.diagram-node-content > img { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; }
 /* Match the existing zoom fast path during direct panning and marquee sweeps too.
    The card animations and static glass styling are retained outside active gestures. */
 .canvas:is(.viewport-animating, .panning, .dragging-cards, .marquee-active) .node { backdrop-filter: none; }
