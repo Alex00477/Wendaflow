@@ -75,17 +75,52 @@ export function contextAttachments(nodes, parentId, attachments = [], excludedId
 
 export function contextMessages(nodes, parentId, prompt, attachments = [], excludedIds = [], extraRelations = []) {
   const path = contextPlan(nodes, parentId, excludedIds, extraRelations);
-  const contextBlocks = [];
-  // A branching canvas can accumulate very long answers. Sending every byte
-  // back on each child request makes some providers wait indefinitely before
-  // their first token. Keep the complete recent idea, but bound history.
-  let remaining = 24_000;
-  const clipped = (value, label) => {
-    const text = String(value || '');
-    const limit = Math.min(5_000, remaining);
-    if (limit <= 0) return '';
-    remaining -= Math.min(text.length, limit);
-    return text.length > limit ? `${text.slice(0, limit)}\n\n[${label}过长，已保留前 ${limit} 字符]` : text;
+  const compressedContents = options.compressedContents instanceof Map ? options.compressedContents : new Map();
+  const hardTruncatedIds = new Set();
+  const blocks = [];
+  for (const { node, relation } of path) {
+    let body = compressedContents.get(node.id) ?? nodeContextText(node);
+    const limited = hardTruncate(body, CONTEXT_NODE_TEXT_LIMIT, '节点上下文');
+    if (limited.truncated) hardTruncatedIds.add(node.id);
+    body = limited.text;
+    if (body) blocks.push({ id: node.id, text: `【${relation === 'merge' ? '合并上下文' : relation === 'reference' ? '引用上下文' : '继承上下文'} · ${node.title || '历史节点'}】\n${body}` });
+  }
+
+  // Allocate the total budget from the newest context backwards, then restore
+  // chronological order for the model. Older context is where hard clipping lands.
+  const intro = '以下是必须继承的画布上下文，请据此回答，不要忽略最早的想法：\n\n';
+  const separator = '\n\n---\n\n';
+  const questionHeading = '\n\n=== 当前问题 ===\n';
+  let remaining = Math.max(0, CONTEXT_TEXT_LIMIT - characterCount(intro) - characterCount(questionHeading));
+  const selected = new Map();
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index];
+    if (remaining <= 0) { hardTruncatedIds.add(block.id); continue; }
+    const separatorCost = selected.size ? characterCount(separator) : 0;
+    const allowance = Math.max(0, remaining - separatorCost);
+    const limited = hardTruncate(block.text, allowance, '总上下文');
+    if (limited.truncated) hardTruncatedIds.add(block.id);
+    if (!limited.text) { hardTruncatedIds.add(block.id); continue; }
+    selected.set(index, limited.text);
+    remaining = Math.max(0, remaining - separatorCost - characterCount(limited.text));
+  }
+  const contextBlocks = blocks.map((_, index) => selected.get(index)).filter(Boolean);
+  const contextPrompt = typeof options.contextPrompt === 'string' ? options.contextPrompt : '';
+  const promptPrefix = contextPrompt.trim() ? `${contextPrompt}${separator}` : '';
+  const prefix = (contextBlocks.length ? intro + contextBlocks.join(separator) + questionHeading : '') + promptPrefix;
+
+  // Readable inherited attachment text is included in its node block so it
+  // shares the same per-node and total limits. Current-turn attachments remain intact.
+  const keyOf = (item) => item?.id || `${item?.name}:${item?.size}`;
+  const inheritedTextKeys = new Set(path.flatMap(({ node }) => node.attachments || []).filter((item) => item?.text).map(keyOf));
+  const currentAttachmentKeys = new Set(attachments.map(keyOf));
+  const messageAttachments = contextAttachments(nodes, parentId, attachments, excludedIds, extraRelations)
+    .filter((item) => !inheritedTextKeys.has(keyOf(item)) || currentAttachmentKeys.has(keyOf(item)));
+  return {
+    messages: [userMessage(`${prefix}${prompt || '请继续基于上述上下文回答。'}`, messageAttachments)],
+    path,
+    compressedIds: [...compressedContents.keys()].filter((id) => path.some(({ node }) => node.id === id)),
+    hardTruncatedIds: [...hardTruncatedIds],
   };
   for (const { node, relation } of path) {
     const parts = [];
