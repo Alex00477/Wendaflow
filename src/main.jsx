@@ -4359,9 +4359,10 @@ function App() {
       }, 40);
       return;
     }
+    if (quickThought) setQuickThought(false);
     setNodeType('conversation');
     setDraft(quoted);
-    startBranch(sourceNode);
+    startBranch(sourceNode, { forceConversation: true });
     window.setTimeout(() => {
       const el = document.querySelector('.composer.branching textarea');
       if (el) { el.focus(); el.setSelectionRange(quoted.length, quoted.length); }
@@ -5078,7 +5079,7 @@ function App() {
   }
 
   function startBranch(node, options = {}) {
-    if(quickThought){const size=nodeSizes.get(node.id)||{width:224,height:110};createQuickIdea({x:node.x+size.width+160,y:node.y+55},[node.id]);return;}
+    if(quickThought && !options.forceConversation){const size=nodeSizes.get(node.id)||{width:224,height:110};createQuickIdea({x:node.x+size.width+160,y:node.y+55},[node.id]);return;}
     if (branchingFrom === node.id) {
       closeBranch();
       return;
@@ -6976,7 +6977,7 @@ function App() {
         </SurfaceErrorBoundary>
       )}
       <SelectionBranchPopover
-        disabled={quickThought || Boolean(editingNode) || Boolean(quickEditor) || settingsOpen || canvasMenuOpen}
+        disabled={Boolean(editingNode) || Boolean(quickEditor) || settingsOpen || canvasMenuOpen}
         nodes={nodes}
         onBranchQuote={handleSelectionBranchQuote}
         onExtractQuote={handleSelectionExtractQuote}
