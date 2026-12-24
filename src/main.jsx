@@ -22,6 +22,8 @@ import {GroupFrame, groupAccentColor} from './cards/GroupFrame.jsx';
 import {ContextMenu} from './components/ContextMenu.jsx';
 import {resolveContextMenuOpen, resolveMenuTargetNodes, sharedNodeColor, recolorNodes} from './components/contextMenuHelpers.mjs';
 import {isGroupNode, containedNodeIds, containedCardCount, expandDragIdsWithGroups, groupBoundsForNodes, nextGroupTitle, smartGroupTitle, createGroupNode, resizeGroupRect, marqueeHitsScreenRect, sortNodesForRender, captureGroupMembers, refitGroupsAfterLayout, hiddenByCollapsedGroups, visualGroupRect, outermostLockedGroupFor, enclosingGroupsFor, isBigTitleActive, nextBorderStyle, captureAutoFitOwners, applyAutoFitToNodes, refitAutoFitGroupsForDrop, computeDetachPosition, collectSubtreeIds} from './canvas/groups.mjs';
+import {createDiagramNode, proportionalDiagramSize, diagramPositionForArrow, resizeDiagramNode} from './canvas/diagram.mjs';
+import {DIAGRAM_DRAG_MIME, diagramDropPosition, isDiagramDrag, parseDiagramDragPayload} from './canvas/diagram-drag.mjs';
 import {cameraBounds,cardsInView,connectionInView} from './canvas/visibility.mjs';
 import {PiModelOptions, PiThinkingOptions, parsePiSelection, piSelectionValue} from './components/PiOptions.jsx';
 import {SuggestTextarea} from './components/SuggestTextarea.jsx';
@@ -34,6 +36,7 @@ import {ParallelModelPicker, buildParallelModelItems, pruneParallelSelection} fr
 import { DEFAULT_CUSTOM_THEME, customThemeVars, normalizeCustomTheme } from './themes/custom-theme.mjs';
 import { resolveThemeAttributes } from './themes/themeMeta.mjs';
 import { LONG_PRESS_MS, shouldCancelLongPress, computeKeyboardInset, computeVisualViewportLayout, isKeyboardOpen, computeMobileFocusViewport, shouldTouchPanFromCard, updatePanVelocity, stepPanInertia } from './components/mobileViewport.mjs';
+import { isScrollableDiagramTouchTarget, resolveDiagramWheelAction } from './components/mermaidScroll.mjs';
 // Themes that were removed, and the closest one that replaces a saved choice of them.
 const RETIRED_THEMES = { sage: 'fog', paper: 'notebook', midnight: 'obsidian', graphite: 'obsidian', starlight: 'obsidian' };
 import {ExitAnimated} from './components/useExitAnimation.js';
@@ -42,6 +45,9 @@ const BOTTOM_TOAST_EXIT = { duration: 170, to: 'translateY(10px) scale(.96)' };
 const NO_WORKSPACE = '__none__';
 import {ModelConnectionsPanel} from './components/ModelConnectionsPanel.jsx';
 import {ContextAssemblyList} from './components/ContextAssemblyList.jsx';
+import {ContextPromptSettingsPanel} from './components/ContextPromptSettingsPanel.jsx';
+import { loadContextPrompts, snapshotContextPrompt, CONTEXT_PROMPTS_STORAGE_KEY } from './components/contextPrompts.mjs';
+import { compressContextEntries, contextCompressionModelKey, findSavedContextCompression, makeContextCompressionRecord, CONTEXT_COMPRESSION_STORAGE_KEY, CONTEXT_NODE_TEXT_LIMIT, loadContextCompressionSettings, nodeContextText, characterCount } from './components/contextCompression.mjs';
 import {DEFAULT_OLLAMA, DEFAULT_CLOUD, buildCCSwitchModelProfiles, loadLocalProfiles, loadCloudProfiles, resolveInitialChatModel, resolveModelProfile} from './components/modelProfiles.mjs';
 import {AGENT_IDS, AGENT_LABELS, buildRunnerModelGroups, resolveRunnerEffortLevels} from './agents/catalog.mjs';
 import {pinchViewport} from './canvas/pinch.mjs';
@@ -105,7 +111,6 @@ import {
   findBranchPosition, isDescendant, outputAssets, localArtifactPath,
 } from './canvas/canvasDb.mjs';
 import { buildContextRequest, chatOptionSupport, contextAttachments, contextMessages, contextPlan, listCCSwitchModels, listOllamaModels, streamCloud, streamOllama } from './modelGateway';
-import { compressContextEntries, contextCompressionModelKey, findSavedContextCompression, makeContextCompressionRecord, CONTEXT_COMPRESSION_STORAGE_KEY, CONTEXT_NODE_TEXT_LIMIT, loadContextCompressionSettings, nodeContextText, characterCount } from './components/contextCompression.mjs';
 
 const OFFICIAL_NOTIFICATION_SERVER = 'https://wendaflow.qnjyxh.xyz';
 const APP_VERSION = '0.2.15';
@@ -567,6 +572,13 @@ function App() {
   const [inspectorContextCollapsed, setInspectorContextCollapsed] = useState(true);
   const [excludedContextIds, setExcludedContextIds] = useState(new Set());
   const [contextVersionSelections, setContextVersionSelections] = useState({});
+  const [contextPrompts, setContextPrompts] = useState(() => {
+    try { return loadContextPrompts(localStorage); } catch { return loadContextPrompts(null); }
+  });
+  const [selectedContextPromptId, setSelectedContextPromptId] = useState('');
+  useEffect(() => {
+    try { localStorage.setItem(CONTEXT_PROMPTS_STORAGE_KEY, JSON.stringify(contextPrompts)); } catch { /* storage blocked */ }
+  }, [contextPrompts]);
   const [composerClosing, setComposerClosing] = useState(false);
   const [dragging, setDragging] = useState(null);
   const [panning, setPanning] = useState(null);
@@ -1495,6 +1507,9 @@ function App() {
     const down = (event) => {
       if (event.pointerType !== 'touch') return;
       const target = event.target instanceof Element ? event.target : null;
+      // A wide rendered diagram owns one-finger horizontal scrolling; keep the
+      // browser's native scroll gesture instead of starting a canvas pan/pinch.
+      if (isScrollableDiagramTouchTarget(target)) return;
       // Leave composers, editors, buttons, links, resize/fork handles, and group toolbars completely alone.
       if (target?.closest('.composer, .inline-node-editor, .quick-thought-editor, .group-toolbar, .group-resize-handle, .resize-handle, .fork-button, .relation-handle, .collapse-button, .multi-selection-bar, .line-selection-menu, .mobile-dock, .mobile-select-banner, button, a, input, textarea, select, label')) {
         return;
@@ -1770,6 +1785,7 @@ function App() {
     // Prevent mobile Safari / WebView / Chrome pull-to-refresh or rubber-banding from
     // cancelling active touch pans anywhere over the canvas surface.
     const onTouchMove = (event) => {
+      if (isScrollableDiagramTouchTarget(event.target)) return;
       if (event.cancelable && !event.target?.closest?.('.composer, .inline-node-editor, .quick-thought-editor, input, textarea, select')) {
         event.preventDefault();
       }
@@ -2145,8 +2161,15 @@ function App() {
         }
       }
 
-      if(!isEditing && !quickThought && onCanvas && selected && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
-        event.preventDefault();const next=directionalNeighbor(selected,event.key,visibleNodes,nodeSizes);
+      if(!isEditing && !quickThought && onCanvas && selected && !event.ctrlKey && !event.metaKey && !event.altKey && (!event.shiftKey||selected.type==='diagram') && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
+        event.preventDefault();
+        if(selected.type==='diagram'){
+          const step=event.shiftKey?50:10;
+          const position=diagramPositionForArrow(selected,event.key,step);
+          if(position)setNodes(items=>items.map(node=>node.id===selected.id?{...node,...position}:node));
+          return;
+        }
+        const next=directionalNeighbor(selected,event.key,visibleNodes,nodeSizes);
         if(next){selectNode(next.id);requestAnimationFrame(()=>worldRef.current?.querySelector(`[data-node-id="${CSS.escape(next.id)}"]`)?.focus({preventScroll:true}));}return;
       }
       if (!isEditing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
@@ -2783,6 +2806,7 @@ function App() {
     if(event.button===1 || (event.button===0&&quickSpace.current)) {beginPan(event,true);return;}
     if (event.button !== 0) return;
     if (event.target.closest('button, input, textarea, select, a')) return;
+    if (isScrollableDiagramTouchTarget(event.target)) return;
     const lockedOwner = typeof outermostLockedGroupFor === 'function' ? outermostLockedGroupFor(node.id, nodes, nodeSizes) : null;
     if (event.pointerType === 'touch') {
       const targetNode = lockedOwner || node;
@@ -2865,12 +2889,19 @@ function App() {
     event.nativeEvent?.stopImmediatePropagation?.();
   }
 
-  // Wheel over a card's text: only a card whose content actually scrolls keeps the wheel (so reading a long
-  // answer never zooms by surprise); anywhere else, and with Ctrl / a pinch, the canvas zooms as usual.
+  // Wheel over a card's text: only a card whose content actually scrolls (or a wide
+  // diagram with its own local horizontal scroller) keeps the wheel, so reading a long
+  // answer never zooms by surprise. A plain vertical mouse wheel over a wide diagram in
+  // a card without vertical travel pans the diagram horizontally; Ctrl / pinch still
+  // reaches the canvas zoom handler.
   function handleCardWheel(event) {
-    if (event.ctrlKey || event.metaKey) return;
-    const el = event.currentTarget;
-    if (el && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) handleContentWheel(event);
+    const action = resolveDiagramWheelAction(event, event.currentTarget);
+    if (!action) return;
+    if (action.type === 'horizontal-scroll') {
+      event.preventDefault();
+      action.scroller.scrollLeft += action.delta;
+    }
+    handleContentWheel(event);
   }
 
   function beginResize(event, node, axis = 'both') {
@@ -2887,7 +2918,7 @@ function App() {
       : (nodeSizes.get(node.id) || { width: node.manualWidth || 224, height: node.manualHeight || 110 });
     capturePointer(event.currentTarget,event.pointerId);
     resizingRef.current = node.id;
-    setResizing({ axis, id: node.id, x: node.x, y: node.y, isGroup, startX: event.clientX, startY: event.clientY, width: size.width, height: size.height, compact:node.type==='thought'&&!node.attachments?.length });
+    setResizing({ axis, id: node.id, x: node.x, y: node.y, isGroup, isDiagram: node.type==='diagram', startX: event.clientX, startY: event.clientY, width: size.width, height: size.height, compact:node.type==='thought'&&!node.attachments?.length });
   }
 
   function removeConnections(connections = selectedConnections) {
@@ -3094,6 +3125,14 @@ function App() {
           }));
         }
       } else {
+        if(resizing.isDiagram){
+          const deltaX=(event.clientX-resizing.startX)/viewportRef.current.zoom;
+          const deltaY=(event.clientY-resizing.startY)/viewportRef.current.zoom;
+          const size=proportionalDiagramSize(resizing,deltaX,deltaY);
+          if(resizeFramesRef.current) resizeFramesRef.current.enqueue({id:resizing.id,width:size.width,height:size.height});
+          else setNodes(items=>items.map(node=>node.id===resizing.id?resizeDiagramNode(node,size):node));
+          return;
+        }
         const width = Math.max(resizing.compact?48:210, Math.min(720, resizing.width + (resizing.axis==='y'?0:event.clientX - resizing.startX) / viewportRef.current.zoom));
         const height = Math.max(resizing.compact?44:110, Math.min(720, resizing.height + (resizing.axis==='x'?0:event.clientY - resizing.startY) / viewportRef.current.zoom));
         if (typeof resizeFramesRef !== 'undefined' && resizeFramesRef.current) {
@@ -4475,6 +4514,7 @@ function App() {
     if(creationType==='action' && !enabledAgents.includes(actionRunner)){notify(tr('请先在 设置 → 行动模式 里启用一个执行器。','Enable an agent in Settings → Action mode first.'));openAgentSettings();return;}
     const text = draft.trim();
     if ((!text && !attachments.length) || !selected) return;
+    const contextPromptPreset = creationType === 'conversation' ? snapshotContextPrompt(contextPrompts, selectedContextPromptId) : null;
     if (parallelMode && creationType === 'conversation') {
       const validIds = new Set(modelOptions.map((item) => item.value));
       const activeParallel = [...parallelModels].filter((id) => validIds.has(id));
@@ -4486,12 +4526,13 @@ function App() {
         const { cloud: profile, local: localProfile } = resolveModelProfile(modelValue, cloudProfiles, localProfiles);
         return { id: `node-${baseId}-${index}`, parentId: selected.id, type: 'conversation', author: 'AI', model: profile?.model || localProfile?.model, title: questionTitle(text, tr('图片问题',"Image question")), content: text, prompt: text, attachments, x: selected.x + parentSize.width + 86, y: selected.y + (index - (choices.length - 1) / 2) * 190, status: 'queued', generationPhase: tr('请求已排队，正在准备上下文…',"Request queued…"), modelValue, contextExclusions: [...excludedContextIds], contextVersionSelections: { ...contextVersionSelections }, contextRelations: extraRelations };
       });
-      setNodes((items) => [...items, ...created]);
+      const createdWithPrompt = created.map((node) => ({ ...node, contextPromptPreset }));
+      setNodes((items) => [...items, ...createdWithPrompt]);
       setCollapsedIds((current) => { const next = new Set(current); next.delete(selected.id); return next; });
-      setNewNodeId(created[0].id);
-      selectNode(created[0].id);
+      setNewNodeId(createdWithPrompt[0].id);
+      selectNode(createdWithPrompt[0].id);
       closeBranch(); setDraft(''); setAttachments([]); setActionOptionsOpen(false); if (actionWorkspace !== NO_WORKSPACE) { setActionWorkspace(''); setTaskAgentSettings(settingsForFolder(activeCanvas?.workspace || workspaceConfig?.defaultWorkspace || '')); }
-      created.forEach((node) => generateResponse(node.id, node.modelValue, nodes, selected.id, text, node.attachments, node.contextExclusions, activeCanvasIdRef.current, extraRelations, node.contextVersionSelections));
+      createdWithPrompt.forEach((node) => generateResponse(node.id, node.modelValue, nodes, selected.id, text, node.attachments, node.contextExclusions, activeCanvasIdRef.current, extraRelations, node.contextVersionSelections, node.contextPromptPreset));
       return;
     }
     const position = findBranchPosition(nodes, selected, nodeSizes);
@@ -4512,6 +4553,7 @@ function App() {
       modelValue: creationType === 'conversation' ? model : null,
       contextExclusions: [...excludedContextIds],
       contextVersionSelections: { ...contextVersionSelections },
+      contextPromptPreset,
     };
     const compareCards = (() => {
       if (!(compareMode && variantB && creationType === 'action')) return [next];
@@ -4543,7 +4585,7 @@ function App() {
     if (next.type === 'action') {
       compareCards.forEach((card) => void approveAction(card, [...nodes, ...compareCards], activeCanvas));
     } else if (next.type === 'conversation') {
-      await generateResponse(id, model, nodes, selected.id, text, next.attachments, next.contextExclusions, activeCanvasIdRef.current, extraRelations, next.contextVersionSelections);
+      await generateResponse(id, model, nodes, selected.id, text, next.attachments, next.contextExclusions, activeCanvasIdRef.current, extraRelations, next.contextVersionSelections, next.contextPromptPreset);
     }
   }
 
@@ -4564,7 +4606,7 @@ function App() {
     canvasWriteQueueRef.current.set(canvasId, next);
   }
 
-  async function generateResponse(id, modelValue, sourceNodes, parentId, text, requestAttachments = [], contextExclusions = [], taskCanvasId = activeCanvasIdRef.current, extraRelations = [], contextVersionSelections = {}) {
+  async function generateResponse(id, modelValue, sourceNodes, parentId, text, requestAttachments = [], contextExclusions = [], taskCanvasId = activeCanvasIdRef.current, extraRelations = [], contextVersionSelections = {}, contextPromptPreset = null) {
     const { cloud: profile, local: localProfile } = resolveModelProfile(modelValue, cloudProfiles, localProfiles);
     let heartbeat = null;
     let timeout = null;
@@ -4618,10 +4660,10 @@ function App() {
         const compaction = makeContextCompressionRecord(entry.node, compressionModelKey, compressionModelValue, compressionResult.compressedContents.get(nodeId));
         updateTaskNode(taskCanvasId, nodeId, (item) => ({ ...item, contextCompactions: [...(item.contextCompactions || []).filter((saved) => !(saved.sourceHash === compaction.sourceHash && saved.modelKey === compaction.modelKey)), compaction].slice(-4) }));
       }
-      const contextRequest = buildContextRequest(sourceNodes, parentId, text, requestAttachments, contextExclusions, extraRelations, { compressedContents });
+      const contextRequest = buildContextRequest(sourceNodes, parentId, text, requestAttachments, contextExclusions, extraRelations, { compressedContents, contextPrompt: contextPromptPreset?.content || '' });
       const actualAttachments = contextAttachments(sourceNodes, parentId, requestAttachments, contextExclusions, extraRelations);
       const inheritedCount = requestContext.length;
-      const record = { id: `request-${startedAt}`, status: 'thinking', startedAt: new Date(startedAt).toISOString(), model: profile?.model || localProfile?.model || '', modelValue, provider: profile?.name || localProfile?.name || '', options: normalizeChatOptions(profile?.chatOptions || localProfile?.chatOptions || {}), prompt: text, attachments: actualAttachments.map((item) => ({ id: item.id, name: item.name, type: item.type, size: item.size })), context: requestContext.map(({ node, relation }) => ({ id: node.id, title: node.title, relation, type: node.type })), excludedIds: [...contextExclusions], compressedIds: contextRequest.compressedIds, hardTruncatedIds: contextRequest.hardTruncatedIds, compressionModelValue: contextCompressionSettings.enabled ? compressionModelValue : null };
+      const record = { id: `request-${startedAt}`, status: 'thinking', startedAt: new Date(startedAt).toISOString(), model: profile?.model || localProfile?.model || '', modelValue, provider: profile?.name || localProfile?.name || '', options: normalizeChatOptions(profile?.chatOptions || localProfile?.chatOptions || {}), prompt: text, contextPromptPreset: contextPromptPreset ? { ...contextPromptPreset } : null, attachments: actualAttachments.map((item) => ({ id: item.id, name: item.name, type: item.type, size: item.size })), context: requestContext.map(({ node, relation }) => ({ id: node.id, title: node.title, relation, type: node.type })), excludedIds: [...contextExclusions], compressedIds: contextRequest.compressedIds, hardTruncatedIds: contextRequest.hardTruncatedIds, compressionModelValue: contextCompressionSettings.enabled ? compressionModelValue : null };
       if (contextRequest.hardTruncatedIds.length) notify(tr('上下文中有 {0} 个节点触发硬截断，部分内容未发送。可在上下文组装中排除节点或选择压缩版。', 'Hard truncation affected {0} context nodes; some content was not sent. Exclude nodes or choose compressed versions in Context assembly.').replace('{0}', String(contextRequest.hardTruncatedIds.length)));
       updateTaskNode(taskCanvasId, id, (item) => ({ ...item, status: 'thinking', generationPhase: tr(`正在整理 ${inheritedCount} 条上下文并连接模型…`,`Preparing ${inheritedCount} context nodes and connecting…`), error: null, requestRecord: record, requestHistory: [...(item.requestHistory?.length ? item.requestHistory : item.requestRecord ? [item.requestRecord] : []), record] }));
       heartbeat = window.setInterval(() => updateTaskNode(taskCanvasId, id, (item) => item.status === 'thinking' ? { ...item, generationPhase: tr(`模型正在思考，等待首个输出（${Math.max(1, Math.floor((Date.now() - startedAt) / 1000))} 秒）…`,`Waiting for first output (${Math.max(1, Math.floor((Date.now() - startedAt) / 1000))} seconds)…`) } : item), 1000);
@@ -4741,25 +4783,44 @@ function App() {
   }
 
   function handleCanvasDragEnter(event) {
-    if (!isFileDrag(event)) return;
+    if (!isFileDrag(event) && !isDiagramDrag(event.dataTransfer)) return;
     event.preventDefault();
     canvasFileDragDepthRef.current += 1;
     setCanvasFileDragActive(true);
   }
 
   function handleCanvasDragOver(event) {
-    if (!isFileDrag(event)) return;
+    if (!isFileDrag(event) && !isDiagramDrag(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
   }
 
   function handleCanvasDragLeave(event) {
-    if (!isFileDrag(event)) return;
+    if (!isFileDrag(event) && !isDiagramDrag(event.dataTransfer)) return;
     canvasFileDragDepthRef.current = Math.max(0, canvasFileDragDepthRef.current - 1);
     if (!canvasFileDragDepthRef.current) setCanvasFileDragActive(false);
   }
 
   async function handleCanvasDrop(event) {
+    if (isDiagramDrag(event.dataTransfer)) {
+      event.preventDefault();
+      event.stopPropagation();
+      canvasFileDragDepthRef.current = 0;
+      setCanvasFileDragActive(false);
+      const diagram = parseDiagramDragPayload(event.dataTransfer.getData(DIAGRAM_DRAG_MIME));
+      if (!diagram) return;
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const position = diagramDropPosition({ clientX: event.clientX, clientY: event.clientY, rect, viewport: targetViewportRef.current, width: diagram.width, height: diagram.height });
+      if (!position) return;
+      const created = createDiagramNode({ id: `diagram-${crypto.randomUUID?.() || Date.now()}`, diagramSvg: diagram.svg, diagramSource: diagram.source, ...position, width: diagram.width, height: diagram.height });
+      setNodes(items => [...items, created]);
+      selectNode(created.id);
+      setNewNodeId(created.id);
+      if (nodeAnimationTimerRef.current) clearTimeout(nodeAnimationTimerRef.current);
+      nodeAnimationTimerRef.current = window.setTimeout(() => setNewNodeId(null), 520);
+      notify(tr('Diagram added to canvas','Diagram added to canvas'));
+      return;
+    }
     if (!isFileDrag(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -4904,7 +4965,7 @@ function App() {
   async function retryGeneration(node, overrideModel = node.modelValue || model) {
     if (!node?.prompt) return;
     setNodes((items) => items.map((item) => item.id === node.id ? { ...item, status: 'queued', generationPhase: tr('请求已排队，正在准备上下文…',"Request queued…"), error: null, content: node.prompt, modelValue: overrideModel } : item));
-    await generateResponse(node.id, overrideModel, nodes.filter((item) => item.id !== node.id), node.parentId, node.prompt, node.attachments || [], node.contextExclusions || [], activeCanvasIdRef.current, node.contextRelations || [], node.contextVersionSelections || {});
+    await generateResponse(node.id, overrideModel, nodes.filter((item) => item.id !== node.id), node.parentId, node.prompt, node.attachments || [], node.contextExclusions || [], activeCanvasIdRef.current, node.contextRelations || [], node.contextVersionSelections || {}, node.contextPromptPreset || null);
   }
 
   function addLibraryItemToInput(item) {
@@ -6612,7 +6673,7 @@ function App() {
               <button className={`context-toggle ${contextInspectorOpen ? 'active' : ''}`} onClick={() => setContextInspectorOpen((value) => !value)}>{text('context')} {contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} · {tr('附件','Attachments')} {contextAttachments(nodes, branchSource.id, attachments, [...excludedContextIds], pendingContextRelations).length}</button>
               <button className="composer-close" aria-label={tr('取消创建分支','Cancel branch')} onClick={closeBranch}>×</button>
             </div>
-            {contextInspectorOpen && <div className="context-inspector"><header><strong>{tr("上下文组装","Context assembly")}</strong><span>{tr("勾选节点决定是否组装；长节点可选择原文或压缩版","Select nodes to include; long nodes can use original or compressed text")}</span></header><p className="context-summary">{tr(`当前将发送 ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} 条上下文；已排除 ${excludedContextIds.size} 条。排除节点会同时移除它携带的附件，但不会删除画布上的关系。`,`Sending ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} context nodes; ${excludedContextIds.size} excluded. Excluding a node also excludes its attachments, without deleting any links.`)}</p><ContextAssemblyList entries={contextPlan(nodes, branchSource.id, [], pendingContextRelations)} excludedIds={excludedContextIds} onToggleNode={(nodeId) => setExcludedContextIds((current) => { const next = new Set(current); if (next.has(nodeId)) next.delete(nodeId); else next.add(nodeId); return next; })} onClear={() => setExcludedContextIds(new Set(contextPlan(nodes, branchSource.id, [], pendingContextRelations).map(({ node }) => node.id)))} onReset={() => { setExcludedContextIds(new Set()); setContextVersionSelections({}); }} versionSelections={contextVersionSelections} onVersionChange={(nodeId, version) => setContextVersionSelections((current) => ({ ...current, [nodeId]: version }))} compressionEnabled={contextCompressionSettings.enabled && nodeType === 'conversation'} compressionModelKey={activeCompressionModelKey} tr={tr} /></div>}
+            {contextInspectorOpen && <div className="context-inspector"><header><strong>{tr("上下文组装","Context assembly")}</strong><span>{tr("勾选节点决定是否组装；长节点可选择原文或压缩版","Select nodes to include; long nodes can use original or compressed text")}</span></header><p className="context-summary">{tr(`当前将发送 ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} 条上下文；已排除 ${excludedContextIds.size} 条。排除节点会同时移除它携带的附件，但不会删除画布上的关系。`,`Sending ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} context nodes; ${excludedContextIds.size} excluded. Excluding a node also excludes its attachments, without deleting any links.`)}</p><ContextAssemblyList entries={contextPlan(nodes, branchSource.id, [], pendingContextRelations)} excludedIds={excludedContextIds} onToggleNode={(nodeId) => setExcludedContextIds((current) => { const next = new Set(current); if (next.has(nodeId)) next.delete(nodeId); else next.add(nodeId); return next; })} onClear={() => setExcludedContextIds(new Set(contextPlan(nodes, branchSource.id, [], pendingContextRelations).map(({ node }) => node.id)))} onReset={() => { setExcludedContextIds(new Set()); setContextVersionSelections({}); }} versionSelections={contextVersionSelections} onVersionChange={(nodeId, version) => setContextVersionSelections((current) => ({ ...current, [nodeId]: version }))} promptOptions={contextPrompts} selectedPromptId={contextPrompts.some((prompt) => prompt.id === selectedContextPromptId) ? selectedContextPromptId : ''} onPromptChange={setSelectedContextPromptId} compressionEnabled={contextCompressionSettings.enabled && nodeType === 'conversation'} compressionModelKey={activeCompressionModelKey} tr={tr} /></div>}
             {renderPiRunningStrip(branchSource)}
             <button type="button" className={`mobile-composer-plus ${mobileComposerToolsOpen ? 'open' : ''}`} aria-label={say('更多输入选项','More composer options')} aria-expanded={mobileComposerToolsOpen} onClick={() => setMobileComposerToolsOpen((v) => !v)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
             <SuggestTextarea value={draft} onChange={setDraft} onSubmit={runningPiSource(branchSource) ? () => void sendToRunningPi(branchSource, 'followUp') : createBranch} onModSubmit={runningPiSource(branchSource) ? () => void sendToRunningPi(branchSource, 'steer') : undefined} placeholder={comfyPlugin.active ? comfyPlugin.placeholder : aiControlPlugin.active ? aiControlPlugin.placeholder : debatePlugin.active ? debatePlugin.placeholder : nodeType === 'draw' ? tr('描述要画的图，新节点会接在画布右侧……','Describe the diagram; new cards are added to the right…') + (drawThinkingOn ? tr('（思考已开启，会更慢）','(thinking is on, so it is slower)') : '') : nodeType === 'action' && actionRunner === 'pi' ? (runningPiSource(branchSource) ? tr('给正在运行的 Pi 补充指令：回车排队，⌘/Ctrl+回车立即引导','Tell the running Pi more: Enter queues, Cmd/Ctrl+Enter steers now') : tr('让 Pi 接着做什么……','What should Pi do next…') + '  ' + (effectiveFolder ? tr('@ 引用文件 · / 命令和技能 · ! 直接运行命令', '@ files · / commands and skills · ! run a command') : tr('/ 命令和技能 · ! 直接运行命令', '/ commands and skills · ! run a command'))) : tr('沿着这个节点继续思考，或交给 AI 执行……','Continue from this node, or ask AI to act…')} {...suggestProps} />
@@ -6882,6 +6943,7 @@ function App() {
         >
           {settingsSection === 'models' && <ModelConnectionsPanel cloudProfiles={cloudProfiles} setCloudProfiles={setCloudProfiles} localProfiles={localProfiles} setLocalProfiles={setLocalProfiles} chatModel={model} setChatModel={setModel} defaultChatModel={defaultChatModel} makeDefaultChatModel={makeDefaultChatModel} contextCompressionSettings={contextCompressionSettings} onContextCompressionSettingsChange={setContextCompressionSettings} tr={tr}
             testLocal={async (endpoint) => { try { const found = await listOllamaModels(endpoint); return found.length ? tr(`已连接 · 检测到 ${found.length} 个模型`,`Connected · ${found.length} models detected`) : tr('已连接 · 尚未安装模型',"Connected · No models installed"); } catch (error) { return tr(`连接失败：${error.message}`,`Could not connect: ${error.message}`); } }} />}
+          {settingsSection === 'models' && <ContextPromptSettingsPanel prompts={contextPrompts} onChange={setContextPrompts} tr={tr} />}
           {settingsSection === 'appearance' && <Suspense fallback={null}><AppearancePanel theme={theme} onThemeChange={setTheme} language={uiLanguage} onLanguageChange={selectUiLanguage} languages={UI_LANGUAGES} previewEnabled={previewEnabled} onPreviewChange={setPreviewEnabled} canvasHints={canvasHints} onCanvasHintsChange={setCanvasHints} customTheme={customTheme} onCustomThemeChange={setCustomTheme} text={text} copy={copy} tr={tr} /></Suspense>}
           {settingsSection === 'agents' && <Suspense fallback={null}><AgentsPanel initialRunner={actionRunner} enabled={enabledAgents} onToggle={toggleAgent} settings={agentSettings} onSettingChange={(runner, patch) => setAgentSettings((current) => ({ ...current, [runner]: { ...current[runner], ...patch } }))} detection={agentDetection} onRedetect={detectAgents} piInfo={piInfo} piLevels={piLevels} piResources={piResources} onReloadPi={loadPiInfo} agentModels={agentModels} onReloadAgentModels={loadAgentModels} systemNotifications={systemNotifications} onSystemNotificationsChange={changeSystemNotifications} workspaceConfig={workspaceConfig} onSaveWorkspace={saveDefaultWorkspace} onPickWorkspace={pickDefaultWorkspace} tr={tr} /></Suspense>}
           {settingsSection === 'comfyui' && comfyPlugin.renderSettings()}

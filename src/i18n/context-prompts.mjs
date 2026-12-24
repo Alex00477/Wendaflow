@@ -1,0 +1,12 @@
+export default `
+Prompt before your message|在你的訊息前加入提示詞|メッセージの前にプロンプトを追加|메시지 앞에 프롬프트 추가|Prompt antes de tu mensaje|Prompt avant votre message|Prompt vor deiner Nachricht|Prompt antes da sua mensagem|Промпт перед сообщением|موجه قبل رسالتك
+Untitled prompt|未命名提示詞|無題のプロンプト|제목 없는 프롬프트|Prompt sin título|Prompt sans titre|Unbenannter Prompt|Prompt sem título|Безымянный промпт|موجه بلا عنوان
+Add prompts in Settings.|請在設定中新增提示詞。|設定でプロンプトを追加してください。|설정에서 프롬프트를 추가하세요.|Añade prompts en Ajustes.|Ajoutez des prompts dans les paramètres.|Füge Prompts in den Einstellungen hinzu.|Adicione prompts em Configurações.|Добавьте промпты в настройках.|أضف الموجهات من الإعدادات.
+New prompt|新提示詞|新しいプロンプト|새 프롬프트|Nuevo prompt|Nouveau prompt|Neuer Prompt|Novo prompt|Новый промпт|موجه جديد
+Context prompts|上下文提示詞|コンテキストプロンプト|컨텍스트 프롬프트|Prompts de contexto|Prompts de contexte|Kontext-Prompts|Prompts de contexto|Промпты контекста|موجهات السياق
+Create prompts to select during context assembly. No selection adds no extra text.|建立可在組裝上下文時選用的提示詞。不選擇時不會加入額外文字。|コンテキスト組み立て時に選べるプロンプトを作成します。未選択の場合、追加のテキストは挿入されません。|컨텍스트를 구성할 때 선택할 프롬프트를 만드세요. 선택하지 않으면 추가 텍스트가 들어가지 않습니다.|Crea prompts para seleccionar al ensamblar el contexto. Si no eliges ninguno, no se añade texto.|Créez des prompts à sélectionner lors de l’assemblage du contexte. Sans sélection, aucun texte supplémentaire n’est ajouté.|Erstelle Prompts zur Auswahl beim Zusammenstellen des Kontexts. Ohne Auswahl wird kein zusätzlicher Text eingefügt.|Crie prompts para selecionar ao montar o contexto. Sem seleção, nenhum texto extra será adicionado.|Создавайте промпты для выбора при сборке контекста. Без выбора дополнительный текст не добавляется.|أنشئ موجهات للاختيار عند تجميع السياق. عند عدم الاختيار لن تتم إضافة نص.
+Available prompts|可用提示詞|利用可能なプロンプト|사용 가능한 프롬프트|Prompts disponibles|Prompts disponibles|Verfügbare Prompts|Prompts disponíveis|Доступные промпты|الموجهات المتاحة
+Add prompt|新增提示詞|プロンプトを追加|프롬프트 추가|Añadir prompt|Ajouter un prompt|Prompt hinzufügen|Adicionar prompt|Добавить промпт|إضافة موجه
+Prompt content|提示詞內容|プロンプトの内容|프롬프트 내용|Contenido del prompt|Contenu du prompt|Prompt-Inhalt|Conteúdo do prompt|Текст промпта|محتوى الموجه
+No prompts configured.|尚未設定提示詞。|プロンプトが設定されていません。|설정된 프롬프트가 없습니다.|No hay prompts configurados.|Aucun prompt configuré.|Keine Prompts konfiguriert.|Nenhum prompt configurado.|Промпты не настроены.|لم يتم إعداد أي موجهات.
+`;

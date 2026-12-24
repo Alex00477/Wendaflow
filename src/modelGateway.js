@@ -107,7 +107,9 @@ export function buildContextRequest(nodes, parentId, prompt, attachments = [], e
     remaining = Math.max(0, remaining - separatorCost - characterCount(limited.text));
   }
   const contextBlocks = blocks.map((_, index) => selected.get(index)).filter(Boolean);
-  const prefix = contextBlocks.length ? intro + contextBlocks.join(separator) + questionHeading : '';
+  const contextPrompt = typeof options.contextPrompt === 'string' ? options.contextPrompt : '';
+  const promptPrefix = contextPrompt.trim() ? `${contextPrompt}${separator}` : '';
+  const prefix = (contextBlocks.length ? intro + contextBlocks.join(separator) + questionHeading : '') + promptPrefix;
 
   // Readable inherited attachment text is included in its node block so it
   // shares the same per-node and total limits. Current-turn attachments remain intact.

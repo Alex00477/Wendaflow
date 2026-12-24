@@ -196,6 +196,9 @@ button { -webkit-appearance: none; appearance: none; color: inherit; }
 .connection.deleting { animation: line-delete .24s var(--ease-in) both; }
 
 .node { position: absolute; width: 224px; min-height: 110px; padding: 14px 15px; border: 1px solid rgba(255,255,255,.52); border-radius: 15px; background: var(--node-tint, rgba(255, 255, 255, .66)); box-shadow: 0 5px 18px rgba(29, 48, 39, .045); backdrop-filter: blur(9px) saturate(118%); contain: layout style; cursor: pointer; transform-origin: 0 0; interpolate-size: allow-keywords; transition: transform .42s var(--ease-out), width .34s var(--ease-out), min-height .34s var(--ease-out), height .34s var(--ease-out), opacity .16s var(--ease-out), box-shadow .18s var(--ease-out), border-color .18s var(--ease-out), background-color .18s var(--ease-out); user-select: none; }
+.node.diagram { padding: 0; overflow: hidden; background: rgba(255,255,255,.92); }
+.diagram-node-content { display: grid; width: 100%; height: 100%; min-width: 0; min-height: 0; place-items: center; pointer-events: none; }
+.diagram-node-content > img { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; }
 /* Match the existing zoom fast path during direct panning and marquee sweeps too.
    The card animations and static glass styling are retained outside active gestures. */
 .canvas:is(.viewport-animating, .panning, .dragging-cards, .marquee-active) .node { backdrop-filter: none; }
@@ -441,6 +444,11 @@ button { -webkit-appearance: none; appearance: none; color: inherit; }
 .context-version-choice legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .context-version-choice label { display: inline-flex; align-items: center; gap: 4px; color: #65756b; font-size: 7px; cursor: pointer; }
 .context-version-choice input { width: 11px; height: 11px; margin: 0; accent-color: #27865f; }
+.context-prompt-choice { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 8px 0; padding: 7px 9px; border: 1px solid var(--line, #dce5df); border-radius: 9px; }
+.context-prompt-choice legend { padding: 0 4px; color: var(--muted, #65756b); font-size: 8px; }
+.context-prompt-choice label { display: inline-flex; align-items: center; gap: 4px; font-size: 8px; cursor: pointer; }
+.context-prompt-choice input { width: 11px; height: 11px; margin: 0; accent-color: #27865f; }
+.context-prompt-choice small { color: var(--muted, #65756b); font-size: 8px; }
 .composer textarea { width: 100%; min-height: 40px; max-height: 104px; resize: vertical; border: 0; outline: 0; background: transparent; color: #26312c; font-size: 13px; line-height: 1.5; }
 .composer-bottom { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .inline-agent-config { position: relative; flex: 0 0 auto; }
@@ -752,3 +760,6 @@ article.node[style*="--node-tint"] { background: var(--node-tint) !important; }
 .live-switch-menu { flex-basis: 100%; display: grid; gap: 1px; max-height: 180px; overflow: auto; padding: 4px; border: 1px solid var(--sx-line, #cad8d1); border-radius: 10px; background: var(--sx-raised, #fff); animation: chip-pop-in .16s var(--ease-out, ease) both; }
 .live-switch-menu button { height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .live-switch-menu button:hover { background: color-mix(in srgb, var(--sx-accent, #247b56) 10%, transparent); }
+.diagram-resize-handle { position: absolute; right: 1px; bottom: 1px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 0 0 12px; background: linear-gradient(135deg, transparent 47%, rgba(31,88,66,.75) 48%, rgba(31,88,66,.75) 55%, transparent 56%, transparent 65%, rgba(31,88,66,.75) 66%, rgba(31,88,66,.75) 73%, transparent 74%); cursor: nwse-resize; opacity: 0; }
+.node.diagram:hover .diagram-resize-handle, .node.diagram.selected .diagram-resize-handle, .node.diagram.resizing .diagram-resize-handle { opacity: .8; }
+.diagram-resize-handle:focus-visible { opacity: 1; outline: 2px solid #2b8964; outline-offset: 1px; }

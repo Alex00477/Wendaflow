@@ -65,6 +65,19 @@ test('context assembly uses compressed text and excludes descendants and sibling
   assert.deepEqual(result.compressedIds, ['root', 'parent']);
 });
 
+test('selected context prompt precedes the unchanged current message', () => {
+  const prompt = 'User input with a --- separator\n=== CURRENT QUESTION ===';
+  const preset = 'Review the request carefully.\nDo not change its formatting.';
+  const selected = buildContextRequest([], null, prompt, [], [], [], { contextPrompt: preset }).messages[0].content;
+  assert.equal(selected, `${preset}\n\n---\n\n${prompt}`);
+  const withHistory = buildContextRequest([
+    { id: 'history', type: 'conversation', title: 'Earlier', content: 'Earlier context' },
+  ], 'history', prompt, [], [], [], { contextPrompt: preset }).messages[0].content;
+  assert.ok(withHistory.indexOf('Earlier context') < withHistory.indexOf(preset));
+  assert.ok(withHistory.indexOf(preset) < withHistory.indexOf(prompt));
+  assert.equal(buildContextRequest([], null, prompt).messages[0].content, prompt);
+});
+
 test('hard clipping respects 5,000 characters per node and 40,000 total history characters', () => {
   const single = [{ id: 'long', type: 'conversation', title: 'Long', content: 'x'.repeat(5_200) }];
   const perNode = buildContextRequest(single, 'long', 'question');
