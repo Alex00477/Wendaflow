@@ -239,6 +239,10 @@ export function toMarkdown(nodes, { title = '' } = {}) {
   const visit = (node, depth) => {
     if (seen.has(node.id)) return;
     seen.add(node.id);
+    if (node.type === 'diagram' && typeof node.diagramSvg === 'string') {
+      lines.push('```svg', node.diagramSvg.trim(), '```', '');
+      return;
+    }
     const level = Math.min(6, depth + (title ? 2 : 1));
     lines.push(`${'#'.repeat(level)} ${nodeLabel(node)}`, '');
     const question = String(node.prompt || '').trim();
