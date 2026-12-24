@@ -47,6 +47,7 @@ import {ModelConnectionsPanel} from './components/ModelConnectionsPanel.jsx';
 import {ContextAssemblyList} from './components/ContextAssemblyList.jsx';
 import {ContextPromptSettingsPanel} from './components/ContextPromptSettingsPanel.jsx';
 import { loadContextPrompts, snapshotContextPrompt, CONTEXT_PROMPTS_STORAGE_KEY } from './components/contextPrompts.mjs';
+import { compressContextEntries, contextCompressionModelKey, findSavedContextCompression, makeContextCompressionRecord, CONTEXT_COMPRESSION_STORAGE_KEY, CONTEXT_NODE_TEXT_LIMIT, loadContextCompressionSettings, nodeContextText, characterCount } from './components/contextCompression.mjs';
 import {DEFAULT_OLLAMA, DEFAULT_CLOUD, buildCCSwitchModelProfiles, loadLocalProfiles, loadCloudProfiles, resolveInitialChatModel, resolveModelProfile} from './components/modelProfiles.mjs';
 import {AGENT_IDS, AGENT_LABELS, buildRunnerModelGroups, resolveRunnerEffortLevels} from './agents/catalog.mjs';
 import {pinchViewport} from './canvas/pinch.mjs';
@@ -109,7 +110,7 @@ import {
   loadState, ancestors, patchLatestRequest, semanticPreview,
   findBranchPosition, isDescendant, outputAssets, localArtifactPath,
 } from './canvas/canvasDb.mjs';
-import { chatOptionSupport, contextAttachments, contextMessages, contextPlan, listOllamaModels, streamCloud, streamOllama } from './modelGateway';
+import { buildContextRequest, chatOptionSupport, contextAttachments, contextMessages, contextPlan, listOllamaModels, streamCloud, streamOllama } from './modelGateway';
 
 const OFFICIAL_NOTIFICATION_SERVER = 'https://wendaflow.qnjyxh.xyz';
 const APP_VERSION = '0.2.15';
@@ -492,6 +493,8 @@ function App() {
   const [activeLocalId, setActiveLocalId] = useState(() => localProfiles[0]?.id || '');
   const [ollamaStatus, setOllamaStatus] = useState('');
   const [cloudProfiles, setCloudProfiles] = useState(() => loadCloudProfiles(localStorage, sessionStorage));
+  const [contextCompressionSettings, setContextCompressionSettings] = useState(() => loadContextCompressionSettings(localStorage));
+  const contextCompressionCacheRef = useRef(new Map());
   const [activeCloudId, setActiveCloudId] = useState(() => cloudProfiles[0]?.id || '');
   const [projectStatus, setProjectStatus] = useState('');
   const [collapsedIds, setCollapsedIds] = useState(new Set(initial.collapsedIds || []));
@@ -775,6 +778,9 @@ function App() {
   if(!geometryRef.current)geometryRef.current=new ConnectionGeometry({getNode:id=>graphRef.current.byId.get(id),getSize:id=>nodeSizesRef.current.get(id)});
   const selected = graph.byId.get(selectedId) || null;
   const branchSource = graph.byId.get(branchingFrom) || null;
+  const activeCompressionModelValue = contextCompressionSettings.modelValue || model;
+  const activeCompressionProfiles = resolveModelProfile(activeCompressionModelValue, cloudProfiles, localProfiles);
+  const activeCompressionModelKey = contextCompressionModelKey(activeCompressionModelValue, activeCompressionProfiles.cloud, activeCompressionProfiles.local);
   const {quickBlankClick,quickSliceTrailRef,beginQuickSlice,updateQuickSlice,clearQuickSlicePreview}=useQuickSlice({canvasRef,worldRef,connectionsRef,nodes});
   const activePath = useMemo(() => graph.ancestors(selected?.id), [graph, selected?.id]);
   const threadIdx = useMemo(() => threadLeafId ? threadIndex(nodes) : null, [Boolean(threadLeafId), nodes]);
@@ -1084,6 +1090,7 @@ function App() {
   }, [nodes, activeCanvasId]);
 
   useEffect(() => localStorage.setItem('branchspace-local-profiles', JSON.stringify(localProfiles)), [localProfiles]);
+  useEffect(() => { try { localStorage.setItem(CONTEXT_COMPRESSION_STORAGE_KEY, JSON.stringify(contextCompressionSettings)); } catch {} }, [contextCompressionSettings]);
   useEffect(() => localStorage.setItem('branchspace-minimap', String(minimapOpen)), [minimapOpen]);
   const themeAppliedRef = useRef(false);
   useEffect(() => {
@@ -4650,7 +4657,7 @@ function App() {
       };
       const onToken = (partial) => { pendingToken = partial; scheduleStream(); };
       const onThinking = (partial) => { pendingThinking += partial; scheduleStream(); };
-      const messages = contextMessages(sourceNodes, parentId, text, requestAttachments, contextExclusions, extraRelations);
+      const messages = contextRequest.messages;
       if (!profile && !localProfile) throw new Error(tr('请先在设置 → 模型连接中添加并选择一个模型','Add and select a model in Settings → Model connections first'));
       if (profile && !profile.apiKey) throw new Error(tr(`尚未填写 ${profile.name} 的 API 密钥`,`Missing API key for ${profile.name}`));
       const chatOptions = normalizeChatOptions(profile?.chatOptions || localProfile?.chatOptions || {});
