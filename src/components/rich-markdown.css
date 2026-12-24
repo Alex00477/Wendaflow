@@ -33,6 +33,9 @@
 }
 
 .wf-code-block {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   margin: 8px 0;
   border: 0.5px solid var(--wf-code-border);
   border-radius: 12px;
@@ -84,6 +87,108 @@
 .wf-code-copy.copied {
   color: var(--sx-accent, #1b7556);
 }
+
+.wf-svg-block {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 10px 0;
+  padding: 10px;
+  overflow-x: auto;
+  border: 0.5px solid var(--wf-code-border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.wf-svg-image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.wf-svg-source {
+  margin-top: 8px;
+  color: var(--sx-muted, #6b7670);
+  font-size: 11px;
+}
+
+.wf-svg-source > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.wf-svg-source .wf-code-block {
+  margin-top: 8px;
+}
+
+.wf-mermaid-block {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 10px 0;
+  padding: 10px;
+  /* The diagram child is the single horizontal scrollport; the figure itself
+     must never widen the card, chat column or thread panel. */
+  overflow: hidden;
+  border: 0.5px solid var(--wf-code-border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.wf-mermaid-diagram {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+}
+
+/* Keep Mermaid's natural intrinsic width. Capping the SVG at 100% (or letting
+   Mermaid emit width="100%") compresses wide graphs and leaves nothing to scroll. */
+.wf-mermaid-diagram svg {
+  display: block;
+  flex: none;
+  width: auto;
+  min-width: max-content;
+  max-width: none;
+  height: auto;
+  margin: 0 auto;
+}
+
+/* mobile.css locks touch-action on every node descendant for custom canvas
+   panning. A wide diagram is the local exception: its scrollport owns the
+   one-finger drag so the full graph can be reached on touch screens. */
+:root .app-shell .canvas .node .wf-mermaid-diagram,
+:root .app-shell .canvas .node .wf-mermaid-diagram svg,
+:root .app-shell .canvas .node .wf-mermaid-diagram svg *,
+:root .app-shell .canvas .node .markdown-content:has(.wf-mermaid-block) {
+  touch-action: pan-x pan-y;
+}
+
+.wf-mermaid-source {
+  margin-top: 8px;
+  color: var(--sx-muted, #6b7670);
+  font-size: 11px;
+}
+
+.wf-mermaid-source > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.wf-mermaid-source .wf-code-block {
+  margin-top: 8px;
+}
+
 .wf-code-copy svg {
   width: 12px;
   height: 12px;
@@ -96,6 +201,9 @@
 
 .markdown-content .wf-code-pre,
 .wf-code-pre {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
   margin: 0 !important;
   padding: 10px 12px !important;
   overflow-x: auto;

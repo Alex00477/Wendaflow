@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
+import React, { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { normalizeMathDelimiters } from "./markdownMath.mjs";
@@ -7,6 +7,9 @@ import {
   parseCanvasLinkHref,
   transformWikiLinks,
 } from "../canvas/canvasLinks.mjs";
+import { isCompleteSvg, normalizeStandaloneSvgs, sanitizeSvgMarkup } from "./svgMarkdown.mjs";
+import { renderMermaid } from "./mermaidMarkdown.mjs";
+import { startDiagramDrag } from "./diagramDragSource.mjs";
 import "./rich-markdown.css";
 
 function safeUrlTransform(url) {
@@ -74,7 +77,72 @@ function isExternalHref(href) {
   return typeof href === "string" && /^(https?:|mailto:)/i.test(href.trim());
 }
 
-function CodeBlock({ language, raw, tr }) {
+function SvgBlock({ raw, tr }) {
+  const complete = isCompleteSvg(raw);
+  const safeSvg = useMemo(() => (complete ? sanitizeSvgMarkup(raw) : null), [complete, raw]);
+  if (!safeSvg) {
+    return <CodeBlock language="" raw={raw} tr={tr} />;
+  }
+  const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safeSvg);
+  return (
+    <figure className="wf-svg-block" onPointerDown={(event) => event.stopPropagation()}>
+      <img
+        className="wf-svg-image"
+        src={src}
+        alt={tr ? tr("生成的 SVG 图", "Generated SVG diagram") : "Generated SVG diagram"}
+        draggable
+        data-diagram-source="svg"
+        onDragStart={(event) => startDiagramDrag(event, { svg: safeSvg, source: "svg" })}
+      />
+      <details className="wf-svg-source">
+        <summary>{tr ? tr("查看 SVG 源码", "View SVG source") : "View SVG source"}</summary>
+        <CodeBlock language="" raw={raw} tr={tr} />
+      </details>
+    </figure>
+  );
+}
+
+function MermaidBlock({ raw, tr }) {
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, "-");
+  const [result, setResult] = useState(() => ({ source: raw, svg: null, failed: false }));
+
+  useEffect(() => {
+    let alive = true;
+    setResult({ source: raw, svg: null, failed: false });
+    void renderMermaid(`wf-mermaid-${id}`, raw)
+      .then((svg) => {
+        if (alive) setResult({ source: raw, svg, failed: false });
+      })
+      .catch(() => {
+        if (alive) setResult({ source: raw, svg: null, failed: true });
+      });
+    return () => { alive = false; };
+  }, [id, raw]);
+
+  if (result.source !== raw || result.failed || !result.svg) {
+    return <CodeBlock language="mermaid" raw={raw} tr={tr} renderMermaidPreview={false} />;
+  }
+
+  return (
+    <figure className="wf-mermaid-block" onPointerDown={(event) => event.stopPropagation()}>
+      <div
+        className="wf-mermaid-diagram"
+        role="img"
+        aria-label={tr ? tr("生成的 Mermaid 图", "Generated Mermaid diagram") : "Generated Mermaid diagram"}
+        draggable
+        data-diagram-source="mermaid"
+        onDragStart={(event) => startDiagramDrag(event, { svg: result.svg, source: "mermaid" })}
+        dangerouslySetInnerHTML={{ __html: result.svg }}
+      />
+      <details className="wf-mermaid-source">
+        <summary>{tr ? tr("查看 Mermaid 源码", "View Mermaid source") : "View Mermaid source"}</summary>
+        <CodeBlock language="mermaid" raw={raw} tr={tr} renderMermaidPreview={false} />
+      </details>
+    </figure>
+  );
+}
+
+function CodeBlock({ language, raw, tr, renderMermaidPreview = true }) {
   const [copied, setCopied] = useState(false);
   const [highlighter, setHighlighter] = useState(() => cachedHighlighter);
 
@@ -108,6 +176,10 @@ function CodeBlock({ language, raw, tr }) {
 
   const copyLabel = tr ? tr("复制代码", "Copy code") : "Copy code";
   const copiedLabel = tr ? tr("已复制", "Copied") : "Copied";
+
+  const normalizedLanguage = (language || "").toLowerCase().trim();
+  if (normalizedLanguage === "svg") return <SvgBlock raw={raw} tr={tr} />;
+  if (renderMermaidPreview && normalizedLanguage === "mermaid") return <MermaidBlock raw={raw} tr={tr} />;
 
   return (
     <div
@@ -171,7 +243,7 @@ export const RichMarkdown = memo(function RichMarkdown({
 
   const normalized = useMemo(() => {
     const base = hasMath ? normalizeMathDelimiters(content || "") : content || "";
-    return transformWikiLinks(base);
+    return normalizeStandaloneSvgs(transformWikiLinks(base));
   }, [content, hasMath]);
 
   const components = useMemo(
