@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   CONTEXT_PROMPTS_STORAGE_KEY,
   DEFAULT_CONTEXT_PROMPTS,
@@ -34,4 +35,14 @@ test('prompt IDs are made unique while names and content remain editable text', 
 
 test('malformed storage falls back to the defaults', () => {
   assert.deepEqual(loadContextPrompts({ getItem: () => '{bad json' }), DEFAULT_CONTEXT_PROMPTS.map((prompt) => ({ ...prompt })));
+});
+
+test('selected context presets reach single and parallel send assembly', () => {
+  const main = fs.readFileSync(new URL('../main.jsx', import.meta.url), 'utf8');
+
+  assert.match(main, /const contextPromptPreset = creationType === 'conversation' \? snapshotContextPrompt\(contextPrompts, selectedContextPromptId\) : null;/);
+  assert.match(main, /const createdWithPrompt = created\.map\(\(node\) => \(\{ \.\.\.node, contextPromptPreset \}\)\);/);
+  assert.match(main, /node\.contextPromptPreset\)\);/);
+  assert.match(main, /contextPromptPreset,\s*\n\s*\};/);
+  assert.match(main, /next\.contextPromptPreset\);/);
 });
