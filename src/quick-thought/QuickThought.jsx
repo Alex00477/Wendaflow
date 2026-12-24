@@ -1,12 +1,15 @@
 import React, {useLayoutEffect,useRef} from 'react';
+import {handleIdeaSaveShortcut,ideaSaveStatus} from './editor-save.mjs';
 import './quick-thought.css';
 export {quickThoughtCopy} from './labels.js';
-export function ThoughtEditor({editor,node,labels,onChange,onDone,onCancel,hints,say}) {
+export function ThoughtEditor({editor,node,labels,onChange,onDone,onCancel,onSave,saveState='idle',hints,say}) {
   const media=node.attachments?.filter(item=>item.dataUrl?.startsWith('data:image/'))||[];
   const inputRef=useRef(null);
   const measureRef=useRef(null);
   const previousSize=useRef(null);
   const sizeAnimation=useRef(null);
+  const status=ideaSaveStatus(editor.value,node,saveState);
+  const statusLabel={saving:say('正在保存到本机…','Saving locally…'),saved:say('已保存在本机','Saved locally'),failed:say('保存失败，请重试','Save failed. Try again.'),unsaved:say('尚未保存','Unsaved')}[status];
   useLayoutEffect(()=>{
     const el=inputRef.current, measure=measureRef.current;
     if(el && measure){
@@ -26,7 +29,8 @@ export function ThoughtEditor({editor,node,labels,onChange,onDone,onCancel,hints
   return <div className={`quick-thought-editor ${media.length?'media-thought-editor':''}`} style={{left:node.x,top:node.y,...(media.length||node.manualWidth?{width:node.manualWidth||320,minHeight:node.manualHeight||0}:{} )}}
     onPointerDown={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()} onContextMenu={e=>{e.preventDefault();e.stopPropagation();}}>
     <span ref={measureRef} className="quick-thought-measure" aria-hidden="true">{(editor.value || labels.newIdea) + "\u200b"}</span>
-    <textarea ref={inputRef} autoFocus aria-label={labels.edit} placeholder={media.length?say('添加文字…','Add text…'):labels.newIdea} value={editor.value} onChange={e=>onChange(e.target.value)} onBlur={()=>onDone()} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&['s','k','p'].includes(e.key.toLowerCase()))return;e.stopPropagation();if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();onCancel();}if(e.key==='Tab'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();onDone('child');}if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();onDone(e.ctrlKey||e.metaKey?'sibling':undefined);}}}/>
+    <textarea ref={inputRef} autoFocus aria-label={labels.edit} placeholder={media.length?say('添加文字…','Add text…'):labels.newIdea} value={editor.value} onChange={e=>onChange(e.target.value)} onBlur={()=>onDone()} onKeyDown={e=>{if(handleIdeaSaveShortcut(e,onSave,saveState))return;if((e.ctrlKey||e.metaKey)&&['k','p'].includes(e.key.toLowerCase()))return;e.stopPropagation();if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();onCancel();}if(e.key==='Tab'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();onDone('child');}if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();onDone(e.ctrlKey||e.metaKey?'sibling':undefined);}}}/>
+    <span className={`quick-thought-save-status ${status}`} role="status" aria-live="polite">{statusLabel}</span>
     {!!media.length&&<div className="quick-editor-images">{media.map(item=><img key={item.id} src={item.dataUrl} alt={say('已粘贴图片','Pasted image')} draggable={false}/>)}</div>}
   </div>;
 }

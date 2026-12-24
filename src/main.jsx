@@ -2689,14 +2689,15 @@ function App() {
     setCollapsedIds(current=>new Set([...current].filter(id=>!sources.includes(id))));
     setRootComposerOpen(false);setBranchingFrom(null);setInspectorOpen(false);setSelectedId(node.id);setSelectedIds(new Set([node.id]));setQuickEditor({id:node.id,value:'',created:true});
   }
-  function saveQuickIdea(nextMode) {
+  function saveQuickIdea(nextMode, {keepEditor = false} = {}) {
     if(!quickEditor)return;
     const original=nodes.find(n=>n.id===quickEditor.id);
     const value=quickEditor.value.trim();
     if(!value && quickEditor.created && !original?.attachments?.length){cancelQuickIdea();return;}
     const updated={...original,title:quickEditor.preserveTitle?original.title:value,content:value};
     setNodes(items=>items.map(n=>n.id===quickEditor.id&&n.type==='thought'?updated:n));
-    endHistory();setQuickEditor(null);pulseThought(worldRef.current,quickEditor.id);
+    if(!keepEditor){endHistory();setQuickEditor(null);}
+    pulseThought(worldRef.current,quickEditor.id);
     if(!value && !original?.attachments?.length)notify(say('文字已清空；卡片仍保留，选中后可按 Delete 删除。','Text cleared. Card kept; select it and press Delete to remove it.'));
     if(['sibling','child'].includes(nextMode))createRelativeIdea(nextMode,updated,true);
   }
@@ -3738,14 +3739,14 @@ function App() {
     } catch (error) { setCanvasLibraryStatus(tr(`无法读取本地存档：${error.message}`,`Operation failed: ${error.message}`)); }
   }
 
-  async function saveCanvas(silent = false) {
+  async function saveCanvas(silent = false, keepQuickEditor = false) {
     if(!activeCanvasId||discardedCanvasIdsRef.current.has(activeCanvasId))return;
     if(silent && autosavePolicyRef.current[activeCanvasId]!==true)return;
     // Autosave must never commit or close an editor the user is still typing in
     // (it used to end quick-thought editing mid-sentence); only an explicit save does.
     if(silent && imeComposingRef.current){imePendingSaveRef.current=true;return;}
     if(!silent && editingNode && saveNodeEdit()===false)return;
-    if(!silent && quickEditor){saveQuickIdea();}
+    if(!silent && quickEditor){saveQuickIdea(undefined,{keepEditor:keepQuickEditor});}
     const savingId=activeCanvasId, snapshot=currentNodes(), snapshotViewport={...targetViewportRef.current};
     if(canvasSavesRef.current.has(savingId)){await canvasSavesRef.current.get(savingId);return;}
     let releaseSave;const saveBarrier=new Promise(resolve=>releaseSave=resolve);canvasSavesRef.current.set(savingId,saveBarrier);
@@ -4408,9 +4409,10 @@ function App() {
       }, 40);
       return;
     }
+    if (quickThought) setQuickThought(false);
     setNodeType('conversation');
     setDraft(quoted);
-    startBranch(sourceNode);
+    startBranch(sourceNode, { forceConversation: true });
     window.setTimeout(() => {
       const el = document.querySelector('.composer.branching textarea');
       if (el) { el.focus(); el.setSelectionRange(quoted.length, quoted.length); }
@@ -5169,7 +5171,7 @@ function App() {
   }
 
   function startBranch(node, options = {}) {
-    if(quickThought){const size=nodeSizes.get(node.id)||{width:224,height:110};createQuickIdea({x:node.x+size.width+160,y:node.y+55},[node.id]);return;}
+    if(quickThought && !options.forceConversation){const size=nodeSizes.get(node.id)||{width:224,height:110};createQuickIdea({x:node.x+size.width+160,y:node.y+55},[node.id]);return;}
     if (branchingFrom === node.id) {
       closeBranch();
       return;
@@ -6483,7 +6485,7 @@ function App() {
         </svg>
         {lineSelectionMenu && selectedConnections.length > 0 && <ExitAnimated as="section" exit={BOTTOM_TOAST_EXIT} className="line-selection-menu" onPointerDown={(event) => event.stopPropagation()}><span>{tr(`已选 ${selectedConnections.length} 条连线`,`${selectedConnections.length} connections selected`)}</span><small>{selectedConnections.some((item) => item.kind === 'parent') ? tr('包含继承关系；删除会解除父子继承。','Includes inheritance links; deleting removes the parent-child relationship.') : tr('可批量移除引用或合并关系。','Remove reference or merge links in a batch.')}</small><div><button onClick={() => { setSelectedConnections([]); setLineSelectionMenu(null); }}>{tr('取消','Cancel')}</button><button className="danger" onClick={() => removeConnections()}>{tr('删除连线','Delete links')}</button></div></ExitAnimated>}
         <div ref={worldRef} className="world" style={{ transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`, '--semantic': previewEnabled ? semanticPreview(viewport.zoom) : 0 }}>
-          {quickThought && quickEditor && graph.byId.get(quickEditor.id) && <ThoughtEditor hints={editorHints} say={say} editor={quickEditor} node={graph.byId.get(quickEditor.id)} labels={quickCopy} onChange={value=>setQuickEditor(e=>({...e,value}))} onDone={saveQuickIdea} onCancel={cancelQuickIdea} />}
+          {quickThought && quickEditor && graph.byId.get(quickEditor.id) && <ThoughtEditor hints={editorHints} say={say} editor={quickEditor} node={graph.byId.get(quickEditor.id)} labels={quickCopy} saveState={saveUi.state} onChange={value=>setQuickEditor(e=>({...e,value}))} onDone={saveQuickIdea} onSave={()=>void saveCanvas(false,true)} onCancel={cancelQuickIdea} />}
           {renderedNodes.map((node) => {
             const selectedNode = selectedIds.has(node.id) && !inspectorClosing;
             if (isGroupNode(node)) {
@@ -7082,7 +7084,7 @@ function App() {
         </SurfaceErrorBoundary>
       )}
       <SelectionBranchPopover
-        disabled={quickThought || Boolean(editingNode) || Boolean(quickEditor) || settingsOpen || canvasMenuOpen}
+        disabled={Boolean(editingNode) || Boolean(quickEditor) || settingsOpen || canvasMenuOpen}
         nodes={nodes}
         onBranchQuote={handleSelectionBranchQuote}
         onExtractQuote={handleSelectionExtractQuote}

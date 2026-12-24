@@ -8,6 +8,7 @@ import { ChangesPanel } from "./ChangesPanel.jsx";
 import { UsageLine } from "./UsageLine.jsx";
 import { ActionWorklog } from "../components/ActionWorklog.jsx";
 import { RunnerMark } from "../components/ModelMenu.jsx";
+import { ideaDisplayContent } from "./ideaContent.mjs";
 
 // A finished "plan first" card: the plan's steps as a checklist, so only the kept ones are carried out.
 export function PlanReady({ node, tr, executePlan }) {
@@ -87,10 +88,7 @@ export function CardContent({
   } = actions;
   const { statusLabel, outputAssets, actionArtifacts, shouldShowNodeThinking } =
     helpers;
-  const sameThoughtTitleBody = node.type === "thought" && !!node.content &&
-    node.content.trim().replace(/\s+/g, " ") === displayTitle.trim().replace(/\s+/g, " ");
-  const thoughtUsesRichBody = sameThoughtTitleBody && node.content.includes("[[");
-  const ideaIsBody = sameThoughtTitleBody && !thoughtUsesRichBody;
+  const ideaContent = node.type === "thought" ? ideaDisplayContent(node) : node.content;
   const assets = useMemo(() => outputAssets(node.content), [outputAssets, node.content]);
   const artifacts = useMemo(
     () => (node.type === "action" ? actionArtifacts(node) : EMPTY_ARRAY),
@@ -199,7 +197,7 @@ export function CardContent({
           </div>
         </div>
       ) : (
-        <h2 className="node-drag-title" title={view.dragHint} onWheel={handleCardWheel} hidden={view.captionless || thoughtUsesRichBody}>{ideaIsBody ? node.content : displayTitle}</h2>
+        <h2 className="node-drag-title" title={view.dragHint} onWheel={handleCardWheel} hidden={view.captionless || node.type === "thought"}>{displayTitle}</h2>
       )}
       {node.type === "conversation" &&
         ["queued", "thinking", "streaming"].includes(node.status) && (
@@ -229,9 +227,9 @@ export function CardContent({
           className={`markdown-content preview-content-${node.type === "thought" ? "visible" : previewContentPhase}`}
           onWheel={handleCardWheel}
         >
-          {!ideaIsBody && (
+          {(node.type !== "thought" || !view.captionless) && (
             <RichMarkdown
-              content={node.content}
+              content={ideaContent}
               isAction={node.type === "action"}
               artifacts={artifacts}
               openActionArtifact={openActionArtifact}
