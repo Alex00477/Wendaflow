@@ -11,7 +11,7 @@ export async function codexRoute(req,res,{readJson,reply,isLocalBrowserOrigin,al
   }
   if (req.method !== 'POST' || !/^application\/json\b/i.test(req.headers['content-type'] || '')) return reply(res,415,{error:'JSON POST required.'});
   try {
-    if (req.url === '/native/models') return reply(res,200,{models:await listCodexModels()});
+    if (req.url === '/native/models') return reply(res,200,{models:await listCodexModels(),optionalWorkspace:true});
     if (req.url === '/native/approval') {
       const {ticket,accept} = await readJson(req);
       if (!pending.has(ticket)) return reply(res,409,{error:'Approval expired.'});

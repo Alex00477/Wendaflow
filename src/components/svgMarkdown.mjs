@@ -18,7 +18,7 @@ export function isCompleteSvg(markup = '') {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ELEMENTS = new Set([
-  'svg', 'g', 'defs', 'marker', 'path', 'rect', 'circle', 'ellipse', 'line',
+  'svg', 'g', 'defs', 'marker', 'path', 'rect', 'circle', 'ellipse', 'line', 'foreignobject',
   'polyline', 'polygon', 'text', 'tspan', 'lineargradient', 'radialgradient',
   'stop', 'clippath', 'mask', 'pattern', 'symbol', 'use', 'title', 'desc',
 ]);
@@ -39,7 +39,7 @@ const ATTRIBUTES = new Set([
 function safeSvgAttribute(name, value) {
   const lower = name.toLowerCase();
   if (lower.startsWith('on') || lower === 'style' || !ATTRIBUTES.has(lower)) return null;
-  if (/javascript:|data:text\/html|[<>]/i.test(value)) return null;
+  if (value.includes('\\') || /javascript:|data:text\/html|[<>]/i.test(value)) return null;
   if (lower === 'href' || lower === 'xlink:href') {
     return /^#[a-z0-9_.:-]+$/i.test(value.trim()) ? value.trim() : null;
   }
@@ -48,10 +48,21 @@ function safeSvgAttribute(name, value) {
   return value;
 }
 
-function copyNode(source, targetDocument) {
+// Only text formatting is needed for foreignObject labels.
+const LABEL_TAGS = new Set(['div', 'span', 'p', 'br', 'b', 'strong', 'i', 'em', 'sub', 'sup']);
+function copyNode(source, targetDocument, label = false) {
   if (source.nodeType === 3 || source.nodeType === 4) return targetDocument.createTextNode(source.nodeValue || '');
   if (source.nodeType !== 1) return null;
   const name = source.localName || source.nodeName;
+  if (label) {
+    if (!LABEL_TAGS.has(name)) return null;
+    const text = targetDocument.createElementNS('http://www.w3.org/1999/xhtml', name);
+    for (const child of source.childNodes) {
+      const clean = copyNode(child, targetDocument, true);
+      if (clean) text.appendChild(clean);
+    }
+    return text;
+  }
   if (!ELEMENTS.has(String(name).toLowerCase())) return null;
   const target = targetDocument.createElementNS(SVG_NS, name);
   for (const attribute of Array.from(source.attributes || [])) {
@@ -59,15 +70,15 @@ function copyNode(source, targetDocument) {
     if (value !== null) target.setAttribute(attribute.name, value);
   }
   for (const child of Array.from(source.childNodes || [])) {
-    const cleanChild = copyNode(child, targetDocument);
+    const cleanChild = copyNode(child, targetDocument, name.toLowerCase() === 'foreignobject');
     if (cleanChild) target.appendChild(cleanChild);
   }
   return target;
 }
 
 // SVG is active content. Keep only the small diagram vocabulary needed by the
-// model output and serialize it as an image source, so it cannot become live DOM.
-export function sanitizeSvgMarkup(markup = '') {
+// model output and keep a clean tree for measurement and image serialization.
+export function cleanSvgRoot(markup = '') {
   if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined' || typeof document === 'undefined') return null;
   const parsed = new DOMParser().parseFromString(String(markup), 'image/svg+xml');
   const root = parsed.documentElement;
@@ -76,5 +87,10 @@ export function sanitizeSvgMarkup(markup = '') {
   const cleanRoot = copyNode(root, targetDocument);
   if (!cleanRoot) return null;
   cleanRoot.setAttribute('xmlns', SVG_NS);
-  return new XMLSerializer().serializeToString(cleanRoot);
+  return cleanRoot;
+}
+
+export function sanitizeSvgMarkup(markup) {
+  const root = cleanSvgRoot(markup);
+  return root ? new XMLSerializer().serializeToString(root) : null;
 }

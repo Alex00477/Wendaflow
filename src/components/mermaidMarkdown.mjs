@@ -1,3 +1,4 @@
+import { measureDiagram, imageMarkup } from './diagramBounds.mjs';
 let mermaidPromise = null;
 
 export const MERMAID_BASE_CONFIG = { startOnLoad: false, securityLevel: "strict" };
@@ -97,10 +98,32 @@ export function normalizeMermaidSvg(svg) {
   normalizedTag = upsertAttribute(normalizedTag, "width", String(intrinsic.width));
   normalizedTag = upsertAttribute(normalizedTag, "height", String(intrinsic.height));
   return {
-    svg: svg.replace(openTag, normalizedTag),
+    svg: svg.replace(openTag, () => normalizedTag),
     width: intrinsic.width,
     height: intrinsic.height,
   };
+}
+
+// Share one snapshot between the preview, drag payload and saved diagram.
+// Expanding only the viewBox would shrink the drawing on export.
+export function prepareDiagramSvg(svg, measuredBounds) {
+  if (!svg) return svg;
+  const sized = normalizeMermaidSvg(imageMarkup(svg)).svg;
+  const tag = sized.match(SVG_OPEN_TAG)?.[0];
+  if (!tag) return sized;
+  const bounds = measuredBounds ?? measureDiagram(sized);
+  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) ||
+      bounds.width < 0 || bounds.height < 0 || (!bounds.width && !bounds.height)) return sized;
+  const size = getSvgIntrinsicSize(sized);
+  const box = parseViewBox(tag) || (size && { x: 0, y: 0, ...size });
+  const margin = bounds.margin ?? 16;
+  const left = Math.min(box?.x ?? Infinity, bounds.x - margin);
+  const top = Math.min(box?.y ?? Infinity, bounds.y - margin);
+  const right = Math.max(box ? box.x + box.width : -Infinity, bounds.x + bounds.width + margin);
+  const bottom = Math.max(box ? box.y + box.height : -Infinity, bounds.y + bounds.height + margin);
+  const view = [left, top, right - left, bottom - top].join(' ');
+  const expanded = upsertAttribute(tag, 'viewBox', view);
+  return normalizeMermaidSvg(sized.replace(tag, () => expanded)).svg;
 }
 
 function configureMermaid(mermaid) {
@@ -129,6 +152,6 @@ export function renderMermaid(id, source) {
 
   return mermaidPromise.then(async (mermaid) => {
     const { svg } = await mermaid.render(id, source);
-    return normalizeMermaidSvg(svg).svg;
+    return prepareDiagramSvg(svg);
   });
 }

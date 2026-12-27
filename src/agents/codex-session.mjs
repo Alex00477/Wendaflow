@@ -1,6 +1,7 @@
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {readdir, stat, realpath} from 'node:fs/promises';
+import {mkdir, readdir, stat, realpath} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import path from 'node:path';
 
 // Only launch a local executable (or the npm package's JS entry point). Never
@@ -94,7 +95,13 @@ export async function listCodexModels(connect = connectCodex) {
       const page = await rpc.call('model/list',{includeHidden:false,cursor});
       for (const item of page.data) {
         const value = item.model || item.id;
-        if (!item.hidden && value) models.set(value,{value,label:item.displayName || value,isDefault:!!item.isDefault});
+        if (item.hidden || !value) continue;
+        const levels = Array.isArray(item.supportedReasoningEfforts) ? item.supportedReasoningEfforts : [];
+        const supportedReasoningEfforts = [...new Set(levels.map(level => level?.reasoningEffort ?? level)
+          .filter(level => typeof level === 'string' && level.trim()))];
+        const defaultReasoningEffort = supportedReasoningEfforts.includes(item.defaultReasoningEffort)
+          ? item.defaultReasoningEffort : null;
+        models.set(value,{value,label:item.displayName || value,isDefault:!!item.isDefault,supportedReasoningEfforts,defaultReasoningEffort});
       }
       cursor = page.nextCursor;
     } while (cursor);
@@ -138,14 +145,26 @@ function turnInput(text,attachments) {
   return input;
 }
 
-export async function runCodexTurn(request,{signal,emit,approve,connect=connectCodex}) {
-  const {workspace,model,text,attachments} = request;
+export async function runCodexTurn(request,hooks) {
+  const {workspace='',model,text,attachments,effort} = request;
   if (typeof model !== 'string' || !model.trim()) throw new Error('Select a Codex model.');
-  if (typeof workspace !== 'string' || !path.isAbsolute(workspace)) throw new Error('Select a local workspace.');
-  const cwd = await realpath(workspace).catch(() => '');
-  if (!cwd || !(await stat(cwd)).isDirectory()) throw new Error('Workspace unavailable.');
+  if (effort != null && (typeof effort !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/i.test(effort))) throw new Error('Invalid Codex reasoning effort.');
+  if (typeof workspace !== 'string' || (workspace.trim() && !path.isAbsolute(workspace))) throw new Error('Invalid local workspace.');
   const input = turnInput(text,attachments);
-  const options = {cwd,model,approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only'};
+  // Codex needs a cwd. Omitting it on resume would silently reattach the old
+  // project after Clear. Never use the proxy's repo or the Action default here.
+  const scratch = path.join(tmpdir(),'wendaflow-native-empty-workspace');
+  if (!workspace.trim()) await mkdir(scratch,{recursive:true});
+  const cwd = await realpath(workspace.trim() ? workspace : scratch).catch(() => '');
+  if (!cwd || !(await stat(cwd)).isDirectory()) throw new Error('Workspace unavailable.');
+  const result = await executeTurn(request,input,cwd,hooks);
+  return {...result,workspace:workspace.trim() ? cwd : ''};
+}
+
+async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connectCodex}) {
+  const {model,effort} = request;
+  const options = {cwd,model,approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only',
+    ...(effort ? {config:{model_reasoning_effort:effort}} : {})};
   let threadId,turnId,finish;
   const done = new Promise(resolve => {finish=resolve;});
   const messages = new Map(),changes = new Map();
@@ -191,12 +210,15 @@ export async function runCodexTurn(request,{signal,emit,approve,connect=connectC
       throw new Error('Codex CLI did not confirm the selected model, workspace or permission policy.');
     }
     signal.throwIfAborted();
-    const result = await rpc.call('turn/start',{threadId,model,cwd,input});
+    if (effort && session.reasoningEffort != null && session.reasoningEffort !== effort) {
+      throw new Error('Codex CLI did not confirm the reasoning effort. Refresh the model list.');
+    }
+    const result = await rpc.call('turn/start',{threadId,model,cwd,input,...(effort ? {effort} : {})});
     turnId = result.turn.id;
     const turn = await done;
     signal.throwIfAborted();
     if (!turn || turn.id !== turnId || turn.status !== 'completed') throw new Error('Codex CLI turn failed or disconnected. Check CLI login, model availability and workspace access.');
     if (!output()) throw new Error('Codex CLI returned no text.');
-    return {type:'done',head:{threadId,turnId},text:output(),model:session.model,workspace:session.cwd};
+    return {type:'done',head:{threadId,turnId},text:output(),model:session.model,effort:effort ?? session.reasoningEffort};
   } finally {signal.removeEventListener('abort',interrupt);rpc.close();}
 }

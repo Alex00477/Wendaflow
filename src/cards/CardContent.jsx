@@ -150,8 +150,8 @@ export function CardContent({
       </div>}
       <ConversationHistory node={node} tr={tr}/>
       {node.type==='conversation' && view.nativeMode && !editing && !['queued','thinking','streaming'].includes(node.status) &&
-        <button className="native-continue" onPointerDown={stopNonRightDown} onClick={e=>{e.stopPropagation();startBranch(node,{continueHere:true});}}>
-          {node.codex?.head || node.codex?.base ? tr('本卡续聊','Continue here') : tr('新建原生会话','Start native session')} →
+        <button className={node.codex?.head?'native-continue':'native-card-input'} type="button" onPointerDown={stopNonRightDown} onClick={e=>{e.stopPropagation();startBranch(node,{continueHere:true});}}>
+          {node.codex?.head ? tr('本卡续聊','Continue here') : tr('在本卡输入','Write in this card')} →
         </button>}
       {!!assets.length && (
         <div className="output-assets">
@@ -423,11 +423,11 @@ export function CardContent({
           aria-label={
             collapsed
               ? tr(
-                  `展开分支，包含 ${hiddenCount} 个节点`,
+                  `展开分叉，包含 ${hiddenCount} 个节点`,
                   `Expand branch (${hiddenCount} nodes)`,
                 )
               : tr(
-                  `折叠分支，包含 ${hiddenCount} 个节点`,
+                  `折叠分叉，包含 ${hiddenCount} 个节点`,
                   `Collapse branch (${hiddenCount} nodes)`,
                 )
           }
@@ -444,8 +444,8 @@ export function CardContent({
         className={`fork-button ${branching ? "armed" : ""}`}
         aria-label={
           branching
-            ? tr("取消创建分支", "Cancel branch")
-            : tr("从这里创建分支", "Branch from here")
+            ? tr("关闭输入框", "Close composer")
+            : tr("相对当前节点创建继续卡或分叉卡", "Create a continuation or fork from the current node")
         }
         onPointerDown={stopNonRightDown}
         onClick={(event) => {
@@ -457,7 +457,7 @@ export function CardContent({
       </button>
       {branching && (
         <div className="branch-feedback">
-          {tr("已选为分叉起点", "Selected as branch origin")}
+          {tr("继续或分叉", "Continue or fork")}
         </div>
       )}
     </>

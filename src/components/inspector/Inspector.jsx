@@ -509,7 +509,7 @@ export function Inspector({ ctx }) {
       {!isGroup && (
         <footer className="ix-foot">
           <Button kind="primary" className="ix-branch" onClick={() => startBranch(selected)}>
-            <Icon name="plus" /> {tr("分支", "Branch")}
+            <Icon name="plus" /> {tr("继续或分叉", "Continue or fork")}
           </Button>
         </footer>
       )}

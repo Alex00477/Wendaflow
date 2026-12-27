@@ -1,5 +1,30 @@
 import {LOCAL_PROXY_URL} from '../localProxy.js';
 
+// The value is the full CLI ID, including any provider prefix. A cached choice
+// can become invalid even without a model switch after catalog refresh.
+export function nativeEffort(model,preferences) {
+  const levels=model?.supportedReasoningEfforts || [];
+  const saved=preferences?.[model?.value];
+  if (levels.includes(saved)) return saved;
+  return levels.includes(model?.defaultReasoningEffort) ? model.defaultReasoningEffort : undefined;
+}
+
+export function nativeEffortChoice(model,preferences) {
+  const saved=preferences?.[model?.value];
+  return model?.supportedReasoningEfforts?.includes(saved) ? saved : '__default__';
+}
+
+export async function directoryRequest(route,path,signal) {
+  const response=await fetch(LOCAL_PROXY_URL+'/'+route,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path}),signal,
+  });
+  const data=await response.json().catch(()=>null);
+  if (!response.ok || data?.error || typeof data?.path !== 'string' || (!data.path && route!=='pick-directory')) {
+    throw new Error(data?.error || 'Wendaflow '+route+' (HTTP '+response.status+')');
+  }
+  return data.path;
+}
+
 export async function nativePost(path,body,signal) {
   const response = await fetch(LOCAL_PROXY_URL+'/native/'+path,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal,

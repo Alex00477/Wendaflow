@@ -659,7 +659,7 @@ export function CanvasContextMenus({ ctx }) {
           {
             id: "node-branch",
             icon: "branch",
-            label: tr("从这里创建分支", "Create branch from here"),
+            label: tr("继续或分叉", "Continue or fork"),
             onSelect: () => startBranch(menuNode),
           },
           {

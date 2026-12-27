@@ -96,6 +96,7 @@
   margin: 10px 0;
   padding: 10px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   border: 0.5px solid var(--wf-code-border);
   border-radius: 12px;
   background: #fff;
@@ -104,7 +105,7 @@
 .wf-svg-image {
   display: block;
   width: auto;
-  max-width: 100%;
+  max-width: none;
   height: auto;
   margin: 0 auto;
 }
@@ -167,6 +168,9 @@
 /* mobile.css locks touch-action on every node descendant for custom canvas
    panning. A wide diagram is the local exception: its scrollport owns the
    one-finger drag so the full graph can be reached on touch screens. */
+:root .app-shell .canvas .node .wf-svg-block,
+:root .app-shell .canvas .node .wf-svg-image,
+:root .app-shell .canvas .node .markdown-content:has(.wf-svg-block),
 :root .app-shell .canvas .node .wf-mermaid-diagram,
 :root .app-shell .canvas .node .wf-mermaid-diagram svg,
 :root .app-shell .canvas .node .wf-mermaid-diagram svg *,

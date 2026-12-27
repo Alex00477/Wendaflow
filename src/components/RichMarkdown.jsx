@@ -8,8 +8,9 @@ import {
   transformWikiLinks,
 } from "../canvas/canvasLinks.mjs";
 import { isCompleteSvg, normalizeStandaloneSvgs, sanitizeSvgMarkup } from "./svgMarkdown.mjs";
-import { renderMermaid } from "./mermaidMarkdown.mjs";
+import { prepareDiagramSvg, renderMermaid } from "./mermaidMarkdown.mjs";
 import { startDiagramDrag } from "./diagramDragSource.mjs";
+import { imageMarkup } from "./diagramBounds.mjs";
 import { svgToDataUrl } from "./svgDataUrl.mjs";
 import "./rich-markdown.css";
 
@@ -80,7 +81,7 @@ function isExternalHref(href) {
 
 function SvgBlock({ raw, tr }) {
   const complete = isCompleteSvg(raw);
-  const safeSvg = useMemo(() => (complete ? sanitizeSvgMarkup(raw) : null), [complete, raw]);
+  const safeSvg = useMemo(() => (complete ? prepareDiagramSvg(sanitizeSvgMarkup(imageMarkup(raw))) : null), [complete, raw]);
   if (!safeSvg) {
     return <CodeBlock language="" raw={raw} tr={tr} />;
   }

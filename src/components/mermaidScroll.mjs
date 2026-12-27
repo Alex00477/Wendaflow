@@ -1,7 +1,7 @@
 // Scroll-ownership helpers for rendered Markdown diagrams. Pure DOM-shape checks so
 // canvas wheel/touch handlers and the regression tests share one definition.
 
-export const MERMAID_SCROLL_SELECTOR = ".wf-mermaid-diagram";
+export const MERMAID_SCROLL_SELECTOR = ".wf-mermaid-diagram, .wf-svg-block";
 const SCROLL_TOLERANCE = 1;
 
 function exceedsScrollport(element, axis) {

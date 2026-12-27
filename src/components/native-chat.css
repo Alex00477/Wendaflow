@@ -12,6 +12,16 @@
 .native-mode[aria-checked=true] i {background:#278967}
 .native-mode[aria-checked=true] i:after {transform:translateX(10px)}
 .native-error {color:#cc493c;font-size:12px;flex-basis:100%;overflow-wrap:anywhere}
+.native-workspace {box-sizing:border-box;width:min(460px,94vw);border:1px solid #8885;border-radius:16px;background:Canvas;color:CanvasText;padding:20px;box-shadow:0 18px 80px #0003}
+.native-workspace::backdrop {background:#14221d44}
+.native-workspace form {display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.native-workspace-wait {font-size:13px;line-height:1.45;padding:9px 11px;border-radius:8px;background:#8882}
+.native-workspace input,.native-workspace button {font:inherit;font-size:14px;padding:8px 10px;background:transparent;color:inherit;border:1px solid #8886;border-radius:8px;min-width:0}
+.native-workspace-actions {display:flex;gap:6px;flex-wrap:wrap}
+.native-workspace-actions button {cursor:pointer}
+.native-workspace-actions button:disabled {cursor:default;opacity:.5}
+.native-workspace-actions button:nth-last-child(2) {margin-inline-start:auto}
+.native-workspace-actions button[type=submit] {background:#277653;color:white}
 /* Tree positions follow live card measurements. A separate transform tween
    would leave cards behind the endpoints of the already updated SVG paths. */
 .canvas .node:is(.conversation,[data-tree-edge]) {
@@ -21,6 +31,7 @@
 .node .understanding {max-width:65%;min-width:84px;cursor:pointer;border:0;background:transparent;font-size:11px;color:inherit;padding:0;line-height:16px}
 .node .understanding[data-level=unknown] {color:#d04443}
 .node .understanding[data-level=understood] {color:#239065}
+.node .native-card-input {width:100%;text-align:start;cursor:text;color:inherit;background:#8881;border:1px solid #8884;border-radius:7px;padding:5px 9px;margin:0 0 4px;font-size:12px}
 .node .native-continue {font-size:11px;height:22px;margin:0 0 4px;color:inherit;opacity:.8}
 .native-history {font-size:12px;margin:5px 0;overflow:auto;max-height:150px;white-space:pre-wrap;overflow-wrap:anywhere}
 .native-history summary {cursor:pointer}

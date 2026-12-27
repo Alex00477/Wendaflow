@@ -1814,14 +1814,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const isMac = process.platform === 'darwin';
-    const script = "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='选择 Wendaflow 行动工作目录'; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Output $d.SelectedPath}";
+    // Keep the native folder picker uncomplicated. Browsers may leave it
+    // behind their window, so the page shows a temporary status while waiting.
+    const script = "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='选择 Wendaflow 行动工作目录'; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::Write($d.SelectedPath)}";
     // Native dialogs avoid a console flash on Windows and use Finder on macOS.
     const child = isMac
       ? spawn('osascript', ['-e', 'POSIX path of (choose folder with prompt "选择 Wendaflow 行动工作目录")'], { shell: false })
       : spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', script], { windowsHide: true, shell: false });
     let output = '', error = '';
+    child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { output += chunk; }); child.stderr.on('data', (chunk) => { error += chunk; });
-    child.on('close', (code) => code === 0 ? reply(res, 200, { path: output.trim() }) : reply(res, 400, { error: error.trim() || '目录选择已取消' }));
+    child.once('error', (err) => { error=err.message; });
+    res.once('close',()=>{if (child.exitCode===null) child.kill();});
+    child.once('close', (code) => {
+      if (res.destroyed) return;
+      if (code===0 || (isMac && error.includes('(-128)'))) return reply(res,200,{path:output.trim()});
+      reply(res,400,{error:'无法打开目录选择器，请手动输入路径。 '+error.trim().slice(0,240)});
+    });
     return;
   }
   if (req.method === 'POST' && req.url === '/agents/pi/login-terminal') {

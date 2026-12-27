@@ -50,6 +50,23 @@ test('collapsing branch edges keeps trunk nodes and their independent folds inta
   assert.equal(changed.visibleNodes(new Set(['root'])).length,1);
 });
 
+test('a forked card can have its own single continuation and further forks at any depth',()=>{
+  const parent=node('fork-parent','down',{edgeKind:'branch',codex:{base:{threadId:'thread',turnId:'fork-point'}}});
+  const branchContinue=node('fork-continue','fork-parent',{edgeKind:'trunk',codex:{base:nativePoint(parent)}});
+  const sibling=node('fork-again','fork-parent',{edgeKind:'branch',codex:{base:nativePoint(parent)}});
+  const deeper=node('deeper','fork-continue',{edgeKind:'branch',codex:{base:{threadId:'child',turnId:'turn'}}});
+  const deeperContinue=node('deeper-continue','deeper',{edgeKind:'trunk',codex:{base:nativePoint(deeper)}});
+  const nodes=prepareCards([root,node('down','root',{edgeKind:'branch',codex:{base:root.codex.head}}),parent,branchContinue,sibling,deeper,deeperContinue]);
+  const graph=createGraphIndex(nodes);
+  assert.deepEqual(nativePoint(nodes.find(n=>n.id==='fork-continue')),nativePoint(parent));
+  assert.deepEqual(nativePoint(nodes.find(n=>n.id==='fork-again')),nativePoint(parent));
+  assert.deepEqual(nativePoint(nodes.find(n=>n.id==='deeper-continue')),nativePoint(deeper));
+  assert.equal(nodes.filter(n=>n.parentId==='fork-parent'&&n.edgeKind==='trunk').length,1);
+  assert.equal(nodes.filter(n=>n.parentId==='deeper'&&n.edgeKind==='trunk').length,1);
+  assert.deepEqual(graph.visibleNodes(new Set(['fork-parent'])).map(n=>n.id),['root','down','fork-parent','fork-continue','deeper','deeper-continue']);
+  assert.equal(graph.branchContains('fork-again','fork-parent'),true);
+});
+
 test('auto-arrange, drag and dynamic heights keep center lines straight, with distinct subtree bands',()=>{
   const nodes=prepareCards(tree);
   const sizes=n=>({width:n.id==='main'?420:241,height:n.id==='root'?191:n.id==='deep'?730:118});

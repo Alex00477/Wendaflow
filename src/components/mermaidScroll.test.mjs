@@ -112,6 +112,8 @@ test("non-diagram wheel routing keeps card scrolling and canvas zoom unchanged",
 
 test("layout CSS keeps one bounded scrollport with natural SVG width and mobile touch panning", () => {
   const css = fs.readFileSync(new URL("./rich-markdown.css", import.meta.url), "utf8");
+  assert.match(MERMAID_SCROLL_SELECTOR, /\.wf-svg-block/);
+  assert.match(css, /\.wf-svg-image\s*\{[^}]*max-width:\s*none/);
   const blockRule = css.match(/\.wf-mermaid-block\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.match(blockRule, /overflow:\s*hidden/, "figure never widens the card or page");
   assert.doesNotMatch(blockRule, /overflow-x:\s*auto/, "figure is not a second nested scroller");

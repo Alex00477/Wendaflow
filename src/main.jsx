@@ -4144,7 +4144,6 @@ function App() {
       const card={id,parentId:source?.id||null,edgeKind:source?kind:undefined,type:'conversation',author:'AI',title,
         x:pos.x,y:pos.y,model:native.models.find(m=>m.value===native.model)?.label || 'Codex CLI',content:'',prompt:null,attachments:[],status:defer?'draft':'queued',
         codex:{base:nativePoint(source)}};
-      if (source && !card.codex.base) notify(tr('没有原生会话，将开始新对话','No native session. Starting a new conversation.'));
       setNodes(items=>[...items,card]);
       if (source && kind==='branch') setCollapsedIds(ids=>{const next=new Set(ids);next.delete(source.id);return next;});
       setNewNodeId(id);
@@ -5070,7 +5069,6 @@ function App() {
   async function retryGeneration(node, overrideModel = node.modelValue || model) {
     if (!node?.prompt || node.status==='draft' || generationRef.current.has(node.id)) return;
     if (!native.legacy) {
-      if (!nativePoint(node)) notify(tr('没有原生会话，将开始新对话','No native session. Starting a new conversation.'));
       return native.send(node.id,node.prompt,node.attachments||[],{retry:true});
     }
     if (overrideModel?.startsWith('codex:')) overrideModel=model;
@@ -6778,7 +6776,7 @@ function App() {
         </div>
 
         {!quickThought && branchSource && (
-          <section className={`composer ${composerClosing ? 'closing' : 'branching'} ${composerFileDragActive ? 'file-drag-active' : ''} ${mobileComposerToolsOpen ? 'mobile-tools-open' : ''}`} data-drop-label={copy.dropChat} aria-label={tr("创建分支","Create branch")} onDragEnter={handleComposerDragEnter} onDragOver={handleComposerDragOver} onDragLeave={handleComposerDragLeave} onDrop={handleComposerDrop}>
+          <section className={`composer ${composerClosing ? 'closing' : 'branching'} ${composerFileDragActive ? 'file-drag-active' : ''} ${mobileComposerToolsOpen ? 'mobile-tools-open' : ''}`} data-drop-label={copy.dropChat} aria-label={tr('继续或分叉','Continue or fork')} onDragEnter={handleComposerDragEnter} onDragOver={handleComposerDragOver} onDragLeave={handleComposerDragLeave} onDrop={handleComposerDrop}>
             <div className="mobile-composer-bar">
               <span className="mobile-composer-context">↳ {branchSource.title || say('追问','Branch')}</span>
               {(nodeType !== 'conversation' || comfyPlugin.active || aiControlPlugin.active || debatePlugin.active) && (
@@ -6786,19 +6784,19 @@ function App() {
                   {comfyPlugin.active ? 'ComfyUI' : aiControlPlugin.active ? tr('AI 操控','AI Control') : debatePlugin.active ? tr('辩论','Debate') : nodeType === 'thought' ? copy.idea : nodeType === 'draw' ? tr('绘图','Draw') : copy.action}
                 </button>
               )}
-              <button type="button" className="mobile-composer-dismiss" aria-label={tr('取消创建分支','Cancel branch')} onClick={closeBranch}>×</button>
+              <button type="button" className="mobile-composer-dismiss" aria-label={tr('关闭输入框','Close composer')} onClick={closeBranch}>×</button>
             </div>
             <div className="composer-context-row">{renderModeSwitch()}
-              <div className="composer-context">{continuing?tr('本卡续聊','Continue here'):tr(`新分支 · 从「${branchSource.title}」开始`,`New branch · from “${branchSource.title}”`)}</div>
-              <select className="child-kind" aria-label={tr('子节点类型','Child type')} value={continuing?'continue':edgeKind} onChange={e=>setChildKind(e.target.value)}>
-                <option value="trunk" disabled={hasTrunk(branchSource.id)}>{tr('主干','Main line')}</option>
-                <option value="branch">{tr('分支','Branch')}</option>
-                {nativeConversation && branchSource.type==='conversation' && <option value="continue">{tr('本卡续聊','Continue here')}</option>}
+              <div className="composer-context">{continuing?(branchSource.codex?.head?tr('本卡续聊','Continue here'):tr('在本卡输入','Write in this card')):tr(`相对「${branchSource.title}」继续或分叉`,`Continue or fork from “${branchSource.title}”`)}</div>
+              <select className="child-kind" aria-label={tr('相对当前节点创建继续卡或分叉卡','Create a continuation or fork from the current node')} value={continuing?'continue':edgeKind} onChange={e=>setChildKind(e.target.value)}>
+                <option value="trunk" disabled={hasTrunk(branchSource.id)} title={hasTrunk(branchSource.id)?tr('当前节点已有继续卡','This node already has a continuation'):tr('创建一个直接继续子卡','Create the one direct continuation child')}>{tr('继续','Continue')}</option>
+                <option value="branch" title={tr('从当前节点创建分叉子卡','Create a forked child from the current node')}>{tr('分叉','Fork')}</option>
+                {nativeConversation && branchSource.type==='conversation' && <option value="continue">{branchSource.codex?.head?tr('本卡续聊','Continue here'):tr('在本卡输入','Write in this card')}</option>}
               </select>
               {nativeConversation && !continuing && !draft.trim() && !attachments.length && <button className="context-toggle" onClick={()=>createNative({parent:branchSource,kind:edgeKind,defer:true})}>{tr('先建空卡','Create empty card')}</button>}
               {renderPiSessionPills(branchSource)}
               {!nativeConversation && <button className={`context-toggle ${contextInspectorOpen ? 'active' : ''}`} onClick={() => setContextInspectorOpen((value) => !value)}>{text('context')} {contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} · {tr('附件','Attachments')} {contextAttachments(nodes, branchSource.id, attachments, [...excludedContextIds], pendingContextRelations).length}</button>}
-              <button className="composer-close" aria-label={tr('取消创建分支','Cancel branch')} onClick={closeBranch}>×</button>
+              <button className="composer-close" aria-label={tr('关闭输入框','Close composer')} onClick={closeBranch}>×</button>
             </div>
             {!nativeConversation && contextInspectorOpen && <div className="context-inspector"><header><strong>{tr("上下文组装","Context assembly")}</strong><span>{tr("勾选节点决定是否组装；长节点可选择原文或压缩版","Select nodes to include; long nodes can use original or compressed text")}</span></header><p className="context-summary">{tr(`当前将发送 ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} 条上下文；已排除 ${excludedContextIds.size} 条。排除节点会同时移除它携带的附件，但不会删除画布上的关系。`,`Sending ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} context nodes; ${excludedContextIds.size} excluded. Excluding a node also excludes its attachments, without deleting any links.`)}</p><ContextAssemblyList entries={contextPlan(nodes, branchSource.id, [], pendingContextRelations)} excludedIds={excludedContextIds} onToggleNode={(nodeId) => setExcludedContextIds((current) => { const next = new Set(current); if (next.has(nodeId)) next.delete(nodeId); else next.add(nodeId); return next; })} onClear={() => setExcludedContextIds(new Set(contextPlan(nodes, branchSource.id, [], pendingContextRelations).map(({ node }) => node.id)))} onReset={() => { setExcludedContextIds(new Set()); setContextVersionSelections({}); }} versionSelections={contextVersionSelections} onVersionChange={(nodeId, version) => setContextVersionSelections((current) => ({ ...current, [nodeId]: version }))} promptOptions={contextPrompts} selectedPromptIds={selectedContextPromptIds} onPromptChange={setSelectedContextPromptIds} compressionEnabled={contextCompressionSettings.enabled && nodeType === 'conversation'} compressionModelKey={activeCompressionModelKey} tr={tr} /></div>}
             {renderPiRunningStrip(branchSource)}

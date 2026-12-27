@@ -5,6 +5,7 @@ import {
   buildMermaidInitializeOptions,
   getSvgIntrinsicSize,
   normalizeMermaidSvg,
+  prepareDiagramSvg,
 } from "./mermaidMarkdown.mjs";
 
 test("Mermaid init options disable responsive max-width across every diagram config section", () => {
@@ -72,4 +73,24 @@ test("normalizeMermaidSvg leaves unsized SVGs untouched", () => {
   assert.equal(normalized.width, null);
   assert.equal(normalized.height, null);
   assert.deepEqual(normalizeMermaidSvg(null), { svg: null, width: null, height: null });
+});
+
+test('prepared Mermaid SVG preserves negative origins and grows to include both distant edges', () => {
+  const raw = '<svg width="100%" height="100%" viewBox="-12 -8 800 500"><defs><marker id="arrow"><path d="M0 0L8 4L0 8"/></marker></defs><path marker-end="url(#arrow)" d="M-12 10L2100 10"/><text x="-40" y="-25">start</text><text x="2050" y="480">end of diagram</text></svg>';
+  const prepared = prepareDiagramSvg(raw, { x: -40, y: -25, width: 2160, height: 700 });
+  assert.match(prepared, /viewBox="-56 -41 2192 732"/);
+  assert.match(prepared, /width="2192"/);
+  assert.match(prepared, /height="732"/);
+  assert.match(prepared, /marker-end="url\(#arrow\)"/);
+  assert.match(prepared, />end of diagram</);
+});
+
+test('old diagrams retain whitespace and grow around horizontal or vertical paths', () => {
+  const svg = '<svg width="800" height="500"><path d="M0 10 H2100"/></svg>';
+  const line = { x: 0, y: 10, width: 2100, height: 0 };
+  const fixed = prepareDiagramSvg(svg, line);
+  assert.match(fixed, /viewBox="-16 -6 2132 506"/);
+  assert.deepEqual(getSvgIntrinsicSize(fixed), {width: 2132, height: 506});
+  assert.equal(prepareDiagramSvg(fixed, line), fixed);
+  assert.equal(prepareDiagramSvg(svg, { ...line, x: NaN }), svg);
 });
