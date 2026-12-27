@@ -21,7 +21,13 @@ npm run app
 
 ## 部署
 
-`npm run build` 生成 `dist/` 静态文件。公开部署见 [deployment/PUBLIC_WEB.md](../deployment/PUBLIC_WEB.md)，个人云存储见 [deployment/PERSONAL_CLOUD.md](../deployment/PERSONAL_CLOUD.md)。项目只维护网页端，不提供安装包：所有人都从 GitHub 获取源码运行。
+`npm run build` 生成 `dist/` 静态文件。公开部署见 [deployment/PUBLIC_WEB.md](../deployment/PUBLIC_WEB.md)，个人云存储见 [deployment/PERSONAL_CLOUD.md](../deployment/PERSONAL_CLOUD.md)。
+
+## Obsidian 桌面插件
+
+在仓库根目录执行 `npm ci` 后，运行 `npm run test:obsidian` 和 `npm run build:obsidian`。安装包输出到 `release/wendaflow-obsidian-1.0.0.zip`，解包目录为 `release/wendaflow/`。安装插件无需构建网页或启动网页后端。
+
+[已验证的安装包](obsidian/downloads/wendaflow-obsidian-1.0.0.zip) · [运行要求与构建说明](obsidian/implementation-v1.0.md) · [隔离宿主验收](obsidian/acceptance-v1.0.md)
 
 ## 服务端与管理端
 

@@ -55,13 +55,17 @@
 
 ## 快速开始
 
+**Obsidian 桌面插件**　[下载 Wendaflow 1.0.0](docs/obsidian/downloads/wendaflow-obsidian-1.0.0.zip) · [安装与使用](obsidian/README.md) · [实现与恢复说明](docs/obsidian/implementation-v1.0.md) · [验收报告](docs/obsidian/acceptance-v1.0.md)
+
+解压后将整个 `wendaflow` 目录放进笔记库的 `.obsidian/plugins/`，重启 Obsidian 后在第三方插件列表中手动启用。插件可独立运行，双击卡片即可编辑对应的 Markdown 笔记。提问需要本机已登录的 Codex CLI。以下为网页版的使用说明。
+
 **在线体验：** [公开网页版](https://wendaflow.qnjyxh.xyz/app/)（每位访客自行配置模型密钥，画布保存在当前浏览器；本地行动执行器需在本机运行）。
 
 新建画布在写下第一张卡片后就会自动保存；一张卡片都没有的空白画布关闭或刷新后不保留。已保存、导入、复制的画布关闭后仍保留。可随时导出 WDF 备份。
 
 ### 本机源码运行（推荐，支持本地模型与 Agent）
 
-Wendaflow 只通过 GitHub 分发，不提供安装包。准备好 Node.js 22.19+ 与 npm：
+本机运行网页版需要 Node.js 22.19+ 与 npm。
 
 ```bash
 git clone https://github.com/pyrider3/Wendaflow.git

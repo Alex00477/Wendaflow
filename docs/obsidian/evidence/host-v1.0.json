@@ -1,0 +1,178 @@
+{
+  "version": "1.0.0",
+  "source": "6a733f36163e2310f154439beb3b4b165c827610",
+  "sha256": {
+    "zip": "cf0ddd56e9739e869155447a993b5b2b960a1b85a6fb21686b60c4b2b3ff5009",
+    "files": {
+      "main.js": "6771c7d479aa7533a3598d4ccdee2487d103798a9604678f32577132fd1cedbd",
+      "styles.css": "4dd327413d8c4e0765acb44eba7e72b4a570c6cd69e30bfbfe74c8a8bd2425c9",
+      "README.md": "7e0ef4dbcef05adeb77a3fe4408348fb1213a806ac37ed759467f57ea0cac44e",
+      "LICENSE": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+      "manifest.json": "a6bef85686adff2a23e763e27bd6c1987637f5dba2a62acf70bfa85540d23007"
+    }
+  },
+  "cleanInstall": {
+    "ok": true,
+    "apiVersion": "1.16.2",
+    "captures": true,
+    "errors": [],
+    "graph": {
+      "count": 14,
+      "width": "7px",
+      "depth": 8,
+      "twoContinues": true,
+      "folds": true
+    },
+    "diagrams": {
+      "corners": 4,
+      "viewBox": [
+        -384,
+        -294,
+        22238,
+        16236.7998046875
+      ],
+      "originalPreserved": true,
+      "mermaid": 216
+    },
+    "identity": {
+      "copied": true,
+      "moved": true,
+      "missing": true,
+      "restored": true,
+      "properties": true
+    },
+    "related": {
+      "local": true,
+      "previewReadOnly": true,
+      "insertOnce": true,
+      "located": true
+    },
+    "deletion": {
+      "cancel": true,
+      "context": true,
+      "default": true,
+      "batch": 2,
+      "whole": true,
+      "shared": true,
+      "trash": true
+    },
+    "import": {
+      "nodes": 6,
+      "notes": 5,
+      "histories": 2,
+      "savedPoint": 1,
+      "attachments": 1,
+      "warnings": 4,
+      "previewReadOnly": true,
+      "conflictRetained": true,
+      "resumed": true,
+      "repeatNoDuplicates": true
+    },
+    "beforeRestart": {
+      "canvases": 3,
+      "notes": 26,
+      "saved": true
+    }
+  },
+  "restart": {
+    "ok": true,
+    "apiVersion": "1.16.2",
+    "captures": true,
+    "errors": [],
+    "restart": {
+      "tabs": true,
+      "last": true,
+      "viewport": true,
+      "nestedFold": true,
+      "noteMapping": true,
+      "duplicateNotes": false,
+      "diagramBounds": [
+        -384,
+        -294,
+        22238,
+        16236.7998046875
+      ]
+    }
+  },
+  "interaction": {
+    "ok": true,
+    "apiVersion": "1.16.2",
+    "captures": true,
+    "errors": [],
+    "pointer": {
+      "moved": true,
+      "resized": true,
+      "undo": true,
+      "redo": true,
+      "wheel": true
+    },
+    "markdown": {
+      "table": true,
+      "math": true,
+      "callout": true,
+      "wikiLink": true,
+      "mark": true,
+      "inertCode": true,
+      "localImageUpdated": true
+    },
+    "windows": {
+      "sharedDoc": true,
+      "selectedSeparately": true,
+      "detached": true
+    },
+    "singleAxis": {
+      "horizontal": 24000,
+      "vertical": 18000
+    }
+  },
+  "nativeService": {
+    "ok": true,
+    "apiVersion": "1.16.2",
+    "captures": true,
+    "errors": [],
+    "controls": {
+      "workspaceCleared": true,
+      "vaultWarningCancelled": true,
+      "modelChoices": 2,
+      "simulatedApprovalDecisions": [
+        false,
+        true,
+        false
+      ]
+    },
+    "threadPolicies": [
+      {
+        "qualified": false,
+        "effort": "low",
+        "tools": false
+      },
+      {
+        "qualified": true,
+        "effort": "ultra",
+        "tools": true
+      }
+    ],
+    "forkPreflight": {
+      "exactForks": 2,
+      "modelRequests": 0
+    },
+    "recovery": {
+      "reads": 4,
+      "newRequests": 0,
+      "nativeEdit": true,
+      "once": true,
+      "distinctThreads": 3,
+      "simulatedConflictBlocked": true
+    },
+    "lifecycle": {
+      "modelCount": 25,
+      "qualified": 24,
+      "sharedChild": true,
+      "automaticReconnect": true,
+      "manualReconnect": true,
+      "reenabled": true,
+      "commands": 6,
+      "stopped": true
+    }
+  }
+}
