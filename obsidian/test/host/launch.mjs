@@ -39,7 +39,7 @@ if (!probe) cpSync(resolve(dir, '../../../release/wendaflow'), join(plugins, 'we
 const serviceOnly = process.argv.includes('--service');
 const live = serviceOnly || process.argv.includes('--real-cli');
 if (live && !existsSync(process.env.CODEX_CLI_PATH || '')) throw Error('Real CLI checks require an explicit CODEX_CLI_PATH.');
-const scripts = serviceOnly ? ['service'] : live ? ['cli'] : process.argv.includes('--vault') ? ['vault'] :
+const scripts = serviceOnly ? ['service'] : live ? ['cli'] : process.argv.includes('--interaction') ? ['interaction'] : process.argv.includes('--vault') ? ['vault'] :
   process.argv.includes('--import') ? ['import'] : ['editor', 'graph', 'diagrams', 'vault', 'import', 'checkpoint'];
 if (scripts.includes('import')) writeFileSync(join(root, 'sample.zip'), await samplePackage());
 const source = key => readFileSync(join(dir, key + '.cjs'), 'utf8');

@@ -10,7 +10,7 @@ const second = await hub.create('第二实例');
 const secondView = await plugin.openBoard(second.file);
 assert.equal(first, service.child);
 secondView.leaf.detach();
-await plugin.openBoard(board.file);
+const view = await plugin.openBoard(board.file);
 assert.equal(first, service.child);
 const commands = () => Object.keys(app.commands.commands).filter(k => k.startsWith('wendaflow:')).sort();
 const before = commands();
@@ -35,6 +35,44 @@ service.rpc.call = async (method, params, ...args) => {
   if (method === 'mcpServerStatus/list') assert.ok(res.data.every(i => i.runtimeStatus === 'disabled' && !Object.keys(i.tools).length));
   return res;
 };
+{
+  // Exercise real composer controls without authorising a provider turn.
+  await wait(() => view.contentEl.querySelector('.wendaflow-empty'), 'blank service view');
+  click(view.contentEl, '新建第一个问题');
+  await wait(() => currentModal()?.querySelector('.wendaflow-composer'), 'composer');
+  const form = currentModal().querySelector('form');
+  const [choice, effort] = form.querySelectorAll('select');
+  const folderInput = form.querySelector('[placeholder*="空目录"]');
+  assert.equal(folderInput.value, '');
+  assert.equal(form.querySelector('input[type=checkbox]').checked, false);
+  for (const item of models) {
+    changeInput(choice, item.value);
+    await wait(() => choice.value === item.value && item.supportedReasoningEfforts.every(level =>
+      [...effort.options].some(o => o.value === level)), 'model and compatible effort options');
+    if (item.supportedReasoningEfforts.length) {
+      const level = item.supportedReasoningEfforts.at(-1);
+      changeInput(effort, level); await pause(60); assert.equal(effort.value, level);
+    }
+  }
+  changeInput(folderInput, folder); await pause(60); assert.equal(folderInput.value, folder);
+  click(form, '清空'); await pause(60); assert.equal(folderInput.value, '');
+  changeInput(folderInput, root); changeInput(form.querySelector('textarea'), 'Never send');
+  await pause(80); click(form, '创建并发送');
+  await wait(() => currentModal()?.textContent.includes('工作区与笔记库重叠'), 'vault overlap warning');
+  await modalButton('取消'); await wait(() => currentModal()?.contains(form), 'composer retained');
+  click(form, '取消'); await wait(() => !currentModal(), 'composer cancelled');
+  assert.equal(board.doc.nodes.length, 0);
+  const node = await board.create({ title: '审批演练' });
+  const controller = new AbortController();
+  const approve = () => plugin.questions.approve({ kind: 'command', detail: 'synthetic · no execution', cwd: folder }, controller.signal, node);
+  const rejected = approve(); await modalButton('拒绝'); assert.equal(await rejected, false);
+  const allowed = approve(); await modalButton('仅允许这次'); assert.equal(await allowed, true);
+  const aborted = approve(); await wait(() => currentModal()?.textContent.includes('一次性工具审批'), 'approval again');
+  controller.abort(); assert.equal(await aborted, false);
+  assert.equal(checks.length, 0);
+  result.controls = { workspaceCleared: true, vaultWarningCancelled: true, modelChoices: models.length, simulatedApprovalDecisions: [false, true, false] };
+  step('model picker, work directory, overlap cancellation and one-time approval dialogs');
+}
 for (const [idx, model] of models.entries()) {
   const controller = new AbortController(); let checked = false;
   const request = { id: crypto.randomUUID(), text: 'not sent', model: model.value,
@@ -51,13 +89,42 @@ if (liveDir) {
   assert.equal(path.dirname(path.resolve(liveDir)), path.dirname(root));
   assert.match(path.basename(liveDir), /^wendaflow-host-[a-zA-Z0-9_-]+$/);
   assert.ok(fs.readFileSync(path.join(liveDir, 'step.txt'), 'utf8').includes('two exact forks'));
-  const folder = path.join(liveDir, 'home', '.wendaflow-obsidian');
-  const ledger = JSON.parse(fs.readFileSync(path.join(folder, fs.readdirSync(folder)[0], 'sessions-v1.json')));
+  const records = path.join(liveDir, 'home', '.wendaflow-obsidian');
+  const ledger = JSON.parse(fs.readFileSync(path.join(records, fs.readdirSync(records)[0], 'sessions-v1.json')));
   const copies = Object.values(ledger.cards).filter(c => c.phase === 'saved');
   assert.equal(copies.length, 3);
   const [parent, a, b] = copies;
   assert.deepEqual(a.base, parent.head); assert.deepEqual(b.base, parent.head);
   assert.equal(new Set(copies.map(c => c.head.threadId)).size, 3);
+  // Explicit opt-in. The same normal fork used by the plugin (including
+  // returned history) creates two native test threads, never a provider turn.
+  if (process.env.WF_VERIFY_FORKS === '1') {
+    const forkIds = new Set();
+    let modelRequests = 0;
+    service.rpc.call = async (method, params, ...args) => {
+      if (method === 'turn/start') { modelRequests++; throw Error('unexpected model request'); }
+      if (method === 'thread/fork') {
+        assert.equal(params.threadId, parent.head.threadId);
+        assert.equal(params.lastTurnId, parent.head.turnId);
+      }
+      return startup(method, params, ...args);
+    };
+    for (const [idx, base] of [a.base, b.base].entries()) {
+      const model = models[idx] || models[0], controller = new AbortController();
+      const request = { id: crypto.randomUUID(), base, text: 'not sent', model: model.value,
+        effort: model.defaultReasoningEffort || model.supportedReasoningEfforts[0], workspace: idx ? folder : '' };
+      await assert.rejects(service.run(request, { signal: controller.signal, approve: async () => false, emit() {}, verified(session) {
+        assert.equal(session.model, request.model);
+        assert.equal(session.thread.turns.at(-1)?.id, base.turnId);
+        assert.notEqual(session.thread.id, base.threadId);
+        forkIds.add(session.thread.id); controller.abort();
+      } }), () => controller.signal.aborted);
+    }
+    assert.equal(forkIds.size, 2); assert.equal(modelRequests, 0);
+    service.rpc.call = startup;
+    result.forkPreflight = { exactForks: forkIds.size, modelRequests };
+    step('two verified native forks at the original saved turn without a model call');
+  }
   const calls = [], call = service.rpc.call;
   service.rpc.call = (method, ...args) => {
     calls.push(method);
