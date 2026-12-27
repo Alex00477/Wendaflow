@@ -7,7 +7,7 @@ import {svgToDataUrl} from '../components/svgDataUrl.mjs';
 // commit, so memoized cards never retain old selection, mode or editor state.
 export const CanvasCard=memo(function CanvasCard({node,runtime,renderData,uiLanguage,showThinking,tabIndex,className,style,view}){
   return <article tabIndex={tabIndex} aria-label={view.displayTitle}
-    data-node-id={node.id} data-node-x={node.x} data-node-y={node.y}
+    data-node-id={node.id} data-node-x={node.x} data-node-y={node.y} data-tree-edge={node.edgeKind}
     className={className} style={style}
     onPointerDown={event=>runtime.current.pointerDown(event,node)}
     onClick={event=>runtime.current.click(event)}

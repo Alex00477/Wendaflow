@@ -705,7 +705,7 @@ export function CanvasContextMenus({ ctx }) {
             shortcut: "Ctrl+⇧+G",
             onSelect: () => detachFromGroup(menuNode.id),
           },
-          (hasSubtree || collapsedIds.has(menuNode.id)) && {
+          (graph.branchCount.get(menuNode.id) || collapsedIds.has(menuNode.id)) && {
             id: "node-collapse",
             icon: collapsedIds.has(menuNode.id) ? "expand" : "collapse",
             label: collapsedIds.has(menuNode.id) ? tr("展开子节点", "Expand children") : tr("折叠子节点", "Collapse children"),

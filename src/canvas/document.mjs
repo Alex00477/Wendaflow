@@ -1,3 +1,4 @@
+import {prepareCards} from './conversation-tree.mjs';
 import {reachesUp} from './parents.mjs';
 import {
   DIAGRAM_DEFAULT_HEIGHT,
@@ -76,11 +77,11 @@ export function normalizeWdf(payload) {
     if (!n.extraParentIds.length) delete n.extraParentIds;
   }
   const v=payload.viewport;
-  return {...payload, format:WDF_FORMAT, version:1, nodes, collapsedIds:(Array.isArray(payload.collapsedIds)?payload.collapsedIds:[]).filter(id=>ids.has(id)),
+  return {...payload, format:WDF_FORMAT, version:1, nodes:prepareCards(nodes), collapsedIds:(Array.isArray(payload.collapsedIds)?payload.collapsedIds:[]).filter(id=>ids.has(id)),
     viewport: v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.zoom) && v.zoom>0 ? {...v,zoom:Math.max(.02,Math.min(4,v.zoom))} : {x:20,y:20,zoom:.9}};
 }
 export function remapNodes(copied, idMap) {
-  return copied.map(n=>({...n,id:idMap.get(n.id),parentId:idMap.get(n.parentId)||null,
+  return copied.map(n=>({...n,id:idMap.get(n.id),...(n.codex?.head?{codex:{...n.codex,base:{...n.codex.head},head:null}}:{}),parentId:idMap.get(n.parentId)||null,
     ...(n.extraParentIds?.length?{extraParentIds:n.extraParentIds.filter(id=>idMap.has(id)).map(id=>idMap.get(id))}:{}),
     links:(n.links||[]).filter(id=>idMap.has(id)).map(id=>idMap.get(id)),
     relations:(n.relations||[]).filter(r=>idMap.has(r.targetId)).map((r,i)=>({...r,id:`${idMap.get(n.id)}-relation-${i}`,targetId:idMap.get(r.targetId)}))}));

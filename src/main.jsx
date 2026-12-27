@@ -70,6 +70,9 @@ import { normalizeWdf, remapNodes } from './canvas/document.mjs';
 import {createGraphIndex, updateGraphIndex} from './canvas/graph-index.mjs';
 import {tidyLayout} from './canvas/tidy-layout.mjs';
 import {viewportTransform,needsViewportSnapshot,ConnectionGeometry,connectionPath,LatestFrame,advanceViewport} from './canvas/camera.mjs';
+import {alignTree,dragTrunks,edgeWidth,nativePoint} from './canvas/conversation-tree.mjs';
+import {useNativeChat,NativeControls,NativeApproval} from './components/NativeChat.jsx';
+import {archiveAnswer} from './agents/native-chat.mjs';
 import {useCanvasNodes} from './canvas/useCanvasNodes.js';
 import {detachParent} from './canvas/parents.mjs';
 import {diagramPrompt,parseDiagram,applyDiagram} from './canvas/ai-diagram.mjs';
@@ -110,7 +113,7 @@ import {
   loadState, ancestors, patchLatestRequest, semanticPreview,
   findBranchPosition, isDescendant, outputAssets, localArtifactPath,
 } from './canvas/canvasDb.mjs';
-import { buildContextRequest, chatOptionSupport, contextAttachments, contextMessages, contextPlan, listCCSwitchModels, listOllamaModels, streamCloud, streamOllama } from './modelGateway';
+import { buildContextRequest, chatOptionSupport, contextAttachments, contextMessages, contextPlan, listCCSwitchModels as discoverLegacyModels, listOllamaModels, streamCloud, streamOllama } from './modelGateway';
 
 const OFFICIAL_NOTIFICATION_SERVER = 'https://wendaflow.qnjyxh.xyz';
 const APP_VERSION = '0.2.15';
@@ -554,6 +557,7 @@ function App() {
   inspectorOpenRef.current = inspectorOpen;
   const [inspectorTab, setInspectorTab] = useState('actions');
   const [inspectorTitleExpanded, setInspectorTitleExpanded] = useState(false);
+  const [childKind,setChildKind]=useState('trunk');
   const [branchingFrom, setBranchingFrom] = useState(null);
   const [linkingFrom, setLinkingFrom] = useState(null);
   const [linkType, setLinkType] = useState('reference');
@@ -730,7 +734,17 @@ function App() {
       setNodes((items)=>{
         const moved=items.map((node)=>{
           const origin=positions.get(node.id);
-          return origin?{...node,x:origin.x+dx,y:origin.y+dy}:node;
+          if (!origin) return node;
+          const next={...node,x:origin.x+dx,y:origin.y+dy};
+          if (node.edgeKind==='branch' && !positions.has(node.parentId)) {
+            const parent=graphRef.current.byId.get(node.parentId);
+            if (parent) {
+              const middle=n=>n.y+(nodeSizesRef.current.get(n.id)?.height||n.manualHeight||110)/2;
+              const offset=middle(next)-middle(parent);
+              next.branchSide=offset<0?-1:1;next.branchDistance=Math.abs(offset);
+            }
+          }
+          return next;
         });
         return autoFitOwners?.length ? applyAutoFitToNodes(moved, nodeSizesRef.current, autoFitOwners) : moved;
       });
@@ -782,6 +796,38 @@ function App() {
   if(!geometryRef.current)geometryRef.current=new ConnectionGeometry({getNode:id=>graphRef.current.byId.get(id),getSize:id=>nodeSizesRef.current.get(id)});
   const selected = graph.byId.get(selectedId) || null;
   const branchSource = graph.byId.get(branchingFrom) || null;
+  const native=useNativeChat({canvasId:activeCanvasId,generationRef,updateTaskNode,currentNodes,notify,tr});
+  // Delay the API profile discovery until the first explicit use of legacy mode.
+  // The native picker always uses the CLI model/list response.
+  const [legacyReady]=useState(()=>{
+    let enable;
+    const promise=new Promise(resolve=>{enable=resolve;});
+    return {enable,promise};
+  });
+  useEffect(()=>{if (native.legacy) legacyReady.enable();},[native.legacy,legacyReady]);
+  const listCCSwitchModels=async provider=>{await legacyReady.promise;return discoverLegacyModels(provider);};
+  const nativeConversation=!native.legacy && nodeType==='conversation';
+  const hasTrunk=id=>(graph.children.get(id)||[]).some(child=>graph.byId.get(child)?.edgeKind==='trunk');
+  const continuing=nativeConversation && childKind==='continue' && branchSource?.type==='conversation';
+  const edgeKind=childKind==='trunk' && !hasTrunk(branchingFrom)?'trunk':'branch';
+  function toggleLegacy() {
+    native.toggle();setChatOptionsOpen(false);setContextInspectorOpen(false);setParallelMenuOpen(false);
+    if (childKind==='continue') setChildKind(hasTrunk(branchingFrom)?'branch':'trunk');
+  }
+  const nativeControls=<NativeControls chat={native} tr={tr} onToggle={toggleLegacy}/>;
+  useLayoutEffect(()=>{
+    if (!nodes.some(n=>n.edgeKind)) return;
+    const aligned=alignTree(nodes,n=>nodeSizes.get(n.id)||{width:n.manualWidth||224,height:n.manualHeight||110});
+    if (aligned!==nodes) setNodesBackground(aligned);
+  },[nodes,nodeSizes]);
+  useEffect(()=>{
+    // Running HTTP streams cannot be reattached after a browser restart.
+    const interrupted=n=>String(n.modelValue).startsWith('codex:') && ['queued','thinking','streaming'].includes(n.status) && !generationRef.current.has(n.id);
+    if (nodes.some(interrupted)) {
+      setNodesBackground(items=>items.map(n=>interrupted(n)
+        ? {...n,status:'stopped',generationPhase:null}:n));
+    }
+  },[activeCanvasId,nodes]);
   const activeCompressionModelValue = contextCompressionSettings.modelValue || model;
   const activeCompressionProfiles = resolveModelProfile(activeCompressionModelValue, cloudProfiles, localProfiles);
   const activeCompressionModelKey = contextCompressionModelKey(activeCompressionModelValue, activeCompressionProfiles.cloud, activeCompressionProfiles.local);
@@ -2023,7 +2069,12 @@ function App() {
         const old=nodeSizesRef.current.get(id);
         if(!old || Math.abs(old.width-width)>.5 || Math.abs(old.height-height)>.5){nodeSizesRef.current.set(id,{width,height});changed.push(id);}
       }
-      if(changed.length){geometryRef.current.invalidate(changed);publishNodeSizes();}
+      if(changed.length){
+        geometryRef.current.invalidate(changed);
+        const current=graphRef.current;
+        const affectsTree=changed.some(id=>current.byId.get(id)?.edgeKind || current.children.get(id)?.some(child=>current.byId.get(child)?.edgeKind));
+        publishNodeSizes(affectsTree);
+      }
     });
     worldRef.current.querySelectorAll('.node').forEach(node=>observer.observe(node));
     return()=>observer.disconnect();
@@ -2563,6 +2614,7 @@ function App() {
       nodeAnimationTimerRef.current = window.setTimeout(() => setRevealingId(null), 420);
       return;
     }
+    if (graph.branchContains(selectedId,nodeId)) {selectNode(nodeId);closeBranch();}
     const foldCanvasId=activeCanvasId;
     setFoldingId(nodeId);
     if (foldTimerRef.current) clearTimeout(foldTimerRef.current);
@@ -2583,7 +2635,7 @@ function App() {
 
   function syncConnectionGeometry() { geometryRef.current?.invalidate(resizingRef.current?[resizingRef.current]:undefined); }
 
-  function publishNodeSizes() {
+  function publishNodeSizes(immediate=false) {
     if(sizePublishTimerRef.current)clearTimeout(sizePublishTimerRef.current);
     const canvasId=activeCanvasIdRef.current;
     const publish=()=>{
@@ -2593,7 +2645,8 @@ function App() {
       const next=nodeSizesRef.current;
       setNodeSizes(previous=>previous.size===next.size && [...next].every(([id,size])=>previous.get(id)?.width===size.width && previous.get(id)?.height===size.height)?previous:new Map(next));
     };
-    sizePublishTimerRef.current=setTimeout(publish,70);
+    if (immediate) publish();
+    else sizePublishTimerRef.current=setTimeout(publish,70);
   }
 
   function commitViewport(next, forceRender = true) {
@@ -2852,6 +2905,7 @@ function App() {
     if (typeof expandDragIdsWithGroups === 'function') {
       dragIds = expandDragIdsWithGroups(dragIds, nodes, nodeSizes, { moveFrameOnly: event.altKey });
     }
+    if (typeof dragTrunks==='function') dragIds=dragTrunks(dragIds,graph);
     const autoFitOwners = typeof captureAutoFitOwners === 'function' ? captureAutoFitOwners(dragIds, nodes, nodeSizes) : [];
     if(quickThought){setInspectorOpen(false);capturePointer(event.currentTarget,event.pointerId);}
     const positions = new Map(nodes.filter((item) => dragIds.includes(item.id)).map((item) => [item.id, { x: item.x, y: item.y }]));
@@ -3373,9 +3427,13 @@ function App() {
       return { width: measured?.width || node.manualWidth || 224, height: measured?.height || node.manualHeight || 110 };
     };
     const groupMembers = captureGroupMembers(visibleNodes, nodeSizes);
-    const regularNodes = visibleNodes.filter((node) => !isGroupNode(node));
+    // Reserve complete branch bands even while folded so expanding them after
+    // an arrange does not cover the following tree.
+    const regularNodes = nodes.filter((node) => !isGroupNode(node) && !hiddenGroupChildIds.has(node.id));
     const visibleIds = new Set(regularNodes.map((node) => node.id));
     const positions = tidyLayout(regularNodes.map((node) => ({ ...node, parentId: visibleIds.has(node.parentId) ? node.parentId : null })), sizeFor);
+    const arranged=alignTree(regularNodes.map(n=>({...n,...positions.get(n.id)})),sizeFor,{tidy:true});
+    for (const n of arranged) positions.set(n.id,{x:n.x,y:n.y,branchDistance:undefined});
     const groupUpdates = refitGroupsAfterLayout(visibleNodes, positions, sizeFor, groupMembers);
     setNodes((items) => items.map((node) => {
       if (positions.has(node.id)) return { ...node, ...positions.get(node.id) };
@@ -4012,14 +4070,16 @@ function App() {
     const request = draft.trim();
     if (drawBusy) { drawAbortRef.current?.abort(); return; }
     if (!request) return;
-    const { cloud: profile, local: localProfile } = resolveModelProfile(model, cloudProfiles, localProfiles);
-    if (!profile && !localProfile) { notify(tr('请先在设置 → 模型连接中添加并选择一个模型','Add and select a model in Settings → Model connections first')); return; }
+    if (!native.legacy && !native.ready()) return;
+    const { cloud: profile, local: localProfile } = native.legacy ? resolveModelProfile(model, cloudProfiles, localProfiles) : {};
+    if (native.legacy && !profile && !localProfile) { notify(tr('请先在设置 → 模型连接中添加并选择一个模型','Add and select a model in Settings → Model connections first')); return; }
     if (profile && !profile.apiKey && !profile.managedProvider) { notify(tr(`尚未填写 ${profile.name} 的 API 密钥`,`Missing API key for ${profile.name}`)); return; }
     setDrawBusy(true);
     const controller = new AbortController(); drawAbortRef.current = controller;
     notify(tr('AI 正在绘图……','AI is drawing…'));
     try {
-      const messages = contextMessages(nodes, null, diagramPrompt(request, nodes), [], []);
+      const prompt = diagramPrompt(request, nodes);
+      const messages = native.legacy ? contextMessages(nodes, null, prompt, [], []) : null;
       const chatOptions = normalizeChatOptions(profile?.chatOptions || localProfile?.chatOptions || {});
       const maxX = nodes.length ? Math.max(...nodes.map((node) => node.x + (nodeSizes.get(node.id)?.width || 224))) : 0;
       const rect = canvasRef.current?.getBoundingClientRect();
@@ -4046,7 +4106,11 @@ function App() {
       };
       let result = null;
       try {
-        const answer = profile
+        const answer = !native.legacy
+          ? (await native.request({text:prompt,title:request,signal:controller.signal,onEvent:event=>{
+              if (event.type==='delta') onToken(buffer+event.text);
+            }})).text
+          : profile
           ? await streamCloud({ ...profile, messages, chatOptions, signal: controller.signal, onToken })
           : await streamOllama({ endpoint: localProfile.endpoint, model: localProfile.model, messages, chatOptions, signal: controller.signal, onToken });
         window.clearTimeout(drawTimer); drawTimer = 0;
@@ -4063,6 +4127,38 @@ function App() {
     } finally { setDrawBusy(false); drawAbortRef.current = null; }
   }
 
+  function createNative({parent=null,kind='branch',text='',defer=false,fromChat=false}) {
+    if (!defer && !native.ready()) return;
+    const live=currentNodes();
+    const source=parent && live.find(n=>n.id===parent.id);
+    if (parent && !source) return;
+    if (source && generationRef.current.has(source.id)) {notify(tr('请等待本轮结束','Wait for this turn to finish'));return;}
+    const prompt=text || tr('请理解并描述我上传的图片或文件。','Please interpret the uploaded images or files.');
+    const reuse=kind==='continue';
+    const id=reuse?source.id:crypto.randomUUID();
+    if (!reuse) {
+      const pos=source ? findBranchPosition(live,source,nodeSizes) : fromChat && live.length
+        ? {x:live[0].x,y:Math.max(...live.map(n=>n.y+(nodeSizes.get(n.id)?.height||n.manualHeight||120)))+56}
+        : rootPosition || {x:220,y:220};
+      const title=defer?tr('待提问','Ask later'):questionTitle(prompt);
+      const card={id,parentId:source?.id||null,edgeKind:source?kind:undefined,type:'conversation',author:'AI',title,
+        x:pos.x,y:pos.y,model:native.models.find(m=>m.value===native.model)?.label || 'Codex CLI',content:'',prompt:null,attachments:[],status:defer?'draft':'queued',
+        codex:{base:nativePoint(source)}};
+      if (source && !card.codex.base) notify(tr('没有原生会话，将开始新对话','No native session. Starting a new conversation.'));
+      setNodes(items=>[...items,card]);
+      if (source && kind==='branch') setCollapsedIds(ids=>{const next=new Set(ids);next.delete(source.id);return next;});
+      setNewNodeId(id);
+      if (nodeAnimationTimerRef.current) clearTimeout(nodeAnimationTimerRef.current);
+      nodeAnimationTimerRef.current=window.setTimeout(()=>setNewNodeId(null),520);
+    } else {
+      setNodesBackground(items=>items.map(n=>n.id===id?{...n,title:questionTitle(prompt)}:n));
+    }
+    setSelectedId(id);setSelectedIds(new Set([id]));
+    if (fromChat) setChatLeafId(id);
+    else if (source) closeBranch();else setRootComposerOpen(false);
+    if (!defer) {void native.send(id,prompt,attachments);setDraft('');setAttachments([]);}
+  }
+
   async function createFirstNode() {
     if (!quickThought && nodeType === 'draw') { drawWithAI(); return; }
     if (typeof comfyPlugin !== 'undefined' && comfyPlugin.active) { comfyPlugin.submit(); return; }
@@ -4073,6 +4169,7 @@ function App() {
     if(creationType==='action' && !enabledAgents.includes(actionRunner)){notify(tr('请先在 设置 → 行动模式 里启用一个执行器。','Enable an agent in Settings → Action mode first.'));openAgentSettings();return;}
     const text = draft.trim();
     if (!text && !attachments.length) return;
+    if (creationType==='conversation' && !native.legacy) return createNative({text});
     const requestText = text || tr('请理解并描述我上传的图片或文件。',"Please interpret the uploaded images or files.");
     const { cloud: profile, local: localProfile } = resolveModelProfile(model, cloudProfiles, localProfiles);
     const pos = rootPosition && Number.isFinite(rootPosition.x) && Number.isFinite(rootPosition.y)
@@ -4252,7 +4349,7 @@ function App() {
     else openChatMode();
   }
 
-  async function sendChatModeMessage({ parentNode, text, mode = 'conversation' }) {
+  async function sendChatModeMessage({ parentNode, text, mode = 'conversation', fork=false }) {
     const clean = String(text || '').trim();
     if (!clean && !attachments.length) return;
     const isAction = mode === 'action';
@@ -4267,6 +4364,7 @@ function App() {
         return;
       }
     }
+    if (!isAction && !native.legacy) return createNative({parent:parentNode,kind:parentNode && !hasTrunk(parentNode.id) && !fork?'trunk':'branch',text:clean,fromChat:true});
     const requestText = clean || tr('请理解并描述我上传的图片或文件。', 'Please interpret the uploaded images or files.');
     const { cloud: profile, local: localProfile } = resolveModelProfile(model, cloudProfiles, localProfiles);
     const liveNodes = currentNodes();
@@ -4285,6 +4383,7 @@ function App() {
       ? {
           id,
           parentId: parentNode?.id || null,
+          edgeKind: parentNode && !hasTrunk(parentNode.id) && !fork?'trunk':'branch',
           type: 'action',
           author: tr('执行代理', 'Agent'),
           model: AGENT_LABELS[actionRunner],
@@ -4318,6 +4417,7 @@ function App() {
       : {
           id,
           parentId: parentNode?.id || null,
+          edgeKind: parentNode && !hasTrunk(parentNode.id) && !fork?'trunk':'branch',
           type: 'conversation',
           author: 'AI',
           model: profile?.model || localProfile?.model,
@@ -4515,6 +4615,7 @@ function App() {
     if(creationType==='action' && !enabledAgents.includes(actionRunner)){notify(tr('请先在 设置 → 行动模式 里启用一个执行器。','Enable an agent in Settings → Action mode first.'));openAgentSettings();return;}
     const text = draft.trim();
     if ((!text && !attachments.length) || !selected) return;
+    if (creationType==='conversation' && !native.legacy) return createNative({parent:branchSource,kind:continuing?'continue':edgeKind,text});
     const contextPromptPreset = creationType === 'conversation' ? snapshotContextPrompts(contextPrompts, selectedContextPromptIds) : [];
     // Legacy single-prompt compatibility: selectedContextPromptId is replaced by selectedContextPromptIds.
     // const contextPromptPreset = creationType === 'conversation' ? snapshotContextPrompt(contextPrompts, selectedContextPromptId) : null;
@@ -4527,7 +4628,7 @@ function App() {
       const parentSize = nodeSizes.get(selected.id) || { width: selected.manualWidth || 224, height: selected.manualHeight || 110 };
       const created = choices.map((modelValue, index) => {
         const { cloud: profile, local: localProfile } = resolveModelProfile(modelValue, cloudProfiles, localProfiles);
-        return { id: `node-${baseId}-${index}`, parentId: selected.id, type: 'conversation', author: 'AI', model: profile?.model || localProfile?.model, title: questionTitle(text, tr('图片问题',"Image question")), content: text, prompt: text, attachments, x: selected.x + parentSize.width + 86, y: selected.y + (index - (choices.length - 1) / 2) * 190, status: 'queued', generationPhase: tr('请求已排队，正在准备上下文…',"Request queued…"), modelValue, contextExclusions: [...excludedContextIds], contextVersionSelections: { ...contextVersionSelections }, contextRelations: extraRelations };
+        return { id: `node-${baseId}-${index}`, parentId: selected.id, edgeKind:index===0?edgeKind:'branch', type: 'conversation', author: 'AI', model: profile?.model || localProfile?.model, title: questionTitle(text, tr('图片问题',"Image question")), content: text, prompt: text, attachments, x: selected.x + parentSize.width + 86, y: selected.y + (index - (choices.length - 1) / 2) * 190, status: 'queued', generationPhase: tr('请求已排队，正在准备上下文…',"Request queued…"), modelValue, contextExclusions: [...excludedContextIds], contextVersionSelections: { ...contextVersionSelections }, contextRelations: extraRelations };
       });
       const createdWithPrompt = created.map((node) => ({ ...node, contextPromptPreset }));
       setNodes((items) => [...items, ...createdWithPrompt]);
@@ -4542,7 +4643,7 @@ function App() {
     const id = `node-${Date.now()}`;
     const next = {
       id,
-      parentId: selected.id,
+      parentId: selected.id, edgeKind,
       type: creationType,
       author: creationType === 'thought' ? tr('你',"You") : creationType === 'action' ? tr('执行代理',"Agent") : 'AI',
       model: creationType === 'thought' ? null : creationType === 'action' ? (AGENT_LABELS[actionRunner]) : selectedCloud?.model || selectedLocal?.model,
@@ -4967,8 +5068,13 @@ function App() {
   }
 
   async function retryGeneration(node, overrideModel = node.modelValue || model) {
-    if (!node?.prompt) return;
-    setNodes((items) => items.map((item) => item.id === node.id ? { ...item, status: 'queued', generationPhase: tr('请求已排队，正在准备上下文…',"Request queued…"), error: null, content: node.prompt, modelValue: overrideModel } : item));
+    if (!node?.prompt || node.status==='draft' || generationRef.current.has(node.id)) return;
+    if (!native.legacy) {
+      if (!nativePoint(node)) notify(tr('没有原生会话，将开始新对话','No native session. Starting a new conversation.'));
+      return native.send(node.id,node.prompt,node.attachments||[],{retry:true});
+    }
+    if (overrideModel?.startsWith('codex:')) overrideModel=model;
+    setNodes((items) => items.map((item) => item.id === node.id ? { ...archiveAnswer(item), status: 'queued', generationPhase: tr('请求已排队，正在准备上下文…',"Request queued…"), error: null, content: node.prompt, modelValue: overrideModel } : item));
     await generateResponse(node.id, overrideModel, nodes.filter((item) => item.id !== node.id), node.parentId, node.prompt, node.attachments || [], node.contextExclusions || [], activeCanvasIdRef.current, node.contextRelations || [], node.contextVersionSelections || {}, node.contextPromptPreset || node.contextPromptPresets || []);
   }
 
@@ -5199,17 +5305,20 @@ function App() {
 
   async function generateMindMapSuggestions(node = selected, mode = mindMapState.mode || 'questions') {
     if (!node) return;
-    const { cloud: profile, local: localProfile } = resolveModelProfile(model, cloudProfiles, localProfiles);
+    if (!native.legacy && !native.ready()) return;
+    const { cloud: profile, local: localProfile } = native.legacy ? resolveModelProfile(model, cloudProfiles, localProfiles) : {};
     const modes = { questions: '值得继续追问的问题', ideas: '可行的新想法或发散方向', counterpoints: '需要反驳、验证或警惕的角度', actions: '下一步可执行的行动' };
     const prompt = `围绕节点「${node.title}」扩展思维导图，类型是「${modes[mode] || modes.questions}」。只返回 3 到 6 条简洁的子节点标题，每行一条，不要编号、解释或 Markdown。`;
     setMindMapState({ nodeId: node.id, status: tr('AI 正在生成候选分支…',"AI is generating candidate branches…"), suggestions: [], selected: [], mode });
     let buffer = '';
     try {
-      if (!profile && !localProfile) throw new Error(tr('请先在设置 → 模型连接中添加并选择一个模型','Add and select a model in Settings → Model connections first'));
+      if (native.legacy && !profile && !localProfile) throw new Error(tr('请先在设置 → 模型连接中添加并选择一个模型','Add and select a model in Settings → Model connections first'));
       if (profile && !profile.apiKey && !profile.managedProvider) throw new Error(tr(`尚未填写 ${profile.name} 的 API 密钥`,`Missing API key for ${profile.name}`));
-      const messages = contextMessages(nodes, node.id, prompt, [], []);
+      const messages = native.legacy ? contextMessages(nodes, node.id, prompt, [], []) : null;
       const chatOptions = normalizeChatOptions(profile?.chatOptions || localProfile?.chatOptions || {});
-      const answer = profile
+      const answer = !native.legacy
+        ? (await native.request({text:prompt,title:node.title,base:nativePoint(node)})).text
+        : profile
         ? await streamCloud({ ...profile, messages, chatOptions, onToken: (text) => { buffer = text; setMindMapState((current) => ({ ...current, status: tr('正在整理候选节点…',"Organizing candidate nodes…") })); } })
         : await streamOllama({ endpoint: localProfile.endpoint, model: localProfile.model, messages, chatOptions, onToken: (text) => { buffer = text; setMindMapState((current) => ({ ...current, status: tr('正在整理候选节点…',"Organizing candidate nodes…") })); } });
       const suggestions = (answer || buffer).split(/\r?\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.、)\s])\s*/, '').trim()).filter(Boolean).filter((line, index, lines) => lines.indexOf(line) === index).slice(0, 6);
@@ -5237,13 +5346,15 @@ function App() {
 
   function startBranch(node, options = {}) {
     if(quickThought && !options.forceConversation){const size=nodeSizes.get(node.id)||{width:224,height:110};createQuickIdea({x:node.x+size.width+160,y:node.y+55},[node.id]);return;}
-    if (branchingFrom === node.id) {
+    if (branchingFrom === node.id && !options.continueHere) {
       closeBranch();
       return;
     }
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     setComposerClosing(false);
     selectNode(node.id);
+    if (options.continueHere) setNodeType('conversation');
+    setChildKind(options.continueHere?'continue':hasTrunk(node.id)?'branch':'trunk');
     setBranchingFrom(node.id);
     setExcludedContextIds(new Set()); setContextVersionSelections({}); setContextInspectorOpen(false);
     if (!options.preservePendingContext) setPendingContextRelations([]);
@@ -6066,11 +6177,13 @@ function App() {
   }
 
   const drawThinkingOn = (() => {
+    if (!native.legacy) return false;
     const profile = model.startsWith('cloud:') ? cloudProfiles.find((item) => item.id === model.slice(6)) : localProfiles.find((item) => item.id === model.slice(6));
     return normalizeChatOptions(profile?.chatOptions || {}).reasoning !== 'none';
   })();
 
   function renderConversationControls() {
+    if (!native.legacy && ['conversation','draw'].includes(nodeType)) return nativeControls;
     const profile = model.startsWith('cloud:') ? cloudProfiles.find((item) => item.id === model.slice(6)) : localProfiles.find((item) => item.id === model.slice(6));
     const options = normalizeChatOptions(profile?.chatOptions || {});
     const support = chatOptionSupport(profile, { local: !model.startsWith('cloud:') });
@@ -6086,6 +6199,7 @@ function App() {
     const groups = cloudItems.length && localItems.length ? [{ title: tr('云端模型','Cloud models'), items: cloudItems }, { title: tr('本地模型','Local models'), items: localItems }] : [{ title: '', items: [...cloudItems, ...localItems] }];
     const creativity = [[0.2, tr('精确','Precise')], [0.7, tr('平衡','Balanced')], [1, tr('发散','Creative')]];
     return <div className="inline-agent-config conversation-config">
+      {['conversation','draw'].includes(nodeType) && nativeControls}
       <div className="agent-chips">
         <button className={`agent-chip model-pill chat ${panel === 'model' ? 'active' : ''}`} title={modelOptions.find((item) => item.value === model)?.label || ''} onClick={(event) => toggle('model', event)}><span className="model-name">{(profile?.managedProvider ? profile.name : profile?.model) || tr('选择模型','Select model')}</span>{support.toggle && <b className="model-effort">{reasoningDisabled || !options.thinking ? tr('不思考','No thinking') : support.levels ? levelLabels[options.reasoning] || options.reasoning : tr('思考','Thinking')}</b>}<i>⌄</i></button>
       </div>
@@ -6284,7 +6398,9 @@ function App() {
     window.setTimeout(() => document.querySelector('.composer textarea')?.focus(), 60);
   }
   const piModelChoices = useMemo(() => (piInfo?.models || []).map((m) => ({ value: `${m.provider}::${m.id}`, label: `${m.provider} / ${m.name || m.id}` })), [piInfo]);
-  const cardActions={handleCardWheel,openPiHistory,compactPiSession,switchPiModel,...comfyPlugin.cardActions,...vaultPlugin.cardActions,openCanvasLink,executePlan,openCompare:setCompareGroupOpen,applyAgentChanges,respondAgentApproval,steerAgent,setEditDraft,setEditingNode,setInlineEditSize,saveNodeEdit,handleContentWheel,openActionArtifact,downloadActionArtifact,openLibraryItem,stopAgentJob,stopGeneration,beginResize,beginRelationDrag,toggleCollapse,startBranch,
+  const cardActions={
+    setUnderstanding:(id,understanding)=>setNodes(items=>items.map(n=>n.id===id && n.type==='conversation'?{...n,understanding}:n)),
+    handleCardWheel,openPiHistory,compactPiSession,switchPiModel,...comfyPlugin.cardActions,...vaultPlugin.cardActions,openCanvasLink,executePlan,openCompare:setCompareGroupOpen,applyAgentChanges,respondAgentApproval,steerAgent,setEditDraft,setEditingNode,setInlineEditSize,saveNodeEdit,handleContentWheel,openActionArtifact,downloadActionArtifact,openLibraryItem,stopAgentJob,stopGeneration,beginResize,beginRelationDrag,toggleCollapse,startBranch,
     toggleActivity:node=>setNodes(items=>items.map(item=>item.id===node.id?{...item,execution:{...(item.execution||{}),activityCollapsed:!(item.execution?.activityCollapsed!==false)}}:item))};
   if(!liveCardActions.current)liveCardActions.current=Object.fromEntries(Object.keys(cardActions).map(key=>[key,(...args)=>cardRuntime.current.actions[key](...args)]));
   useLayoutEffect(()=>{cardRuntime.current={actions:cardActions,
@@ -6340,6 +6456,7 @@ function App() {
         }
       }}
     >
+      <NativeApproval chat={native} tr={tr}/>
       {shortcutHelp && <Suspense fallback={null}><ShortcutHelp quick={quickThought} say={say} hints={editorHints} onToggleHints={()=>setEditorHints(value=>!value)} onClose={()=>setShortcutHelp(false)} /></Suspense>}
       {feedback && <div className="interaction-feedback" role="status">{feedback.message}</div>}
       {agentBridge.editing && <div className="agent-live-badge" role="status">{tr('Agent 正在编辑','Agent editing')}</div>}
@@ -6532,19 +6649,19 @@ function App() {
             const targetSize = nodeSizesRef.current.get(target.id) || nodeSizes.get(target.id) || { width: target.manualWidth || 224, height: target.manualHeight || 110 };
             const deletingRelation = removingRelation && removingRelation.sourceId === source.id && removingRelation.targetId === target.id;
             const connectionKey = `relation:${source.id}:${target.id}:${type}`;
-            return <path key={relationId || `link-${source.id}-${target.id}-${type}-${index}`} data-connection-key={connectionKey} data-connection-kind="relation" data-source-id={source.id} data-target-id={target.id} data-connection-type={type} markerEnd="url(#connection-arrow)" className={`connection relation-connection ${type} ${selectedConnections.some((item) => item.key === connectionKey) ? 'line-selected' : ''} ${deletingRelation ? 'deleting' : ''}`} d={connectionPath('relation', source, target, sourceSize, targetSize)} onClick={(event) => { event.stopPropagation(); setRelationEditorClosing(false); setEditingRelation({ sourceId: source.id, targetId: target.id, type }); }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if(quickThought&&(quickBlankClick.current||Date.now()<suppressContextMenuUntilRef.current))return; setContextMenu({ kind: 'relation', sourceId: source.id, targetId: target.id, type, x: event.clientX, y: event.clientY, openedAt: Date.now() }); }} />;
+            return <path key={relationId || `link-${source.id}-${target.id}-${type}-${index}`} data-connection-key={connectionKey} data-connection-kind="relation" style={{strokeWidth:edgeWidth(graph.depth.get(source.id))}} data-source-id={source.id} data-target-id={target.id} data-connection-type={type} markerEnd="url(#connection-arrow)" className={`connection relation-connection ${type} ${selectedConnections.some((item) => item.key === connectionKey) ? 'line-selected' : ''} ${deletingRelation ? 'deleting' : ''}`} d={connectionPath('relation', source, target, sourceSize, targetSize)} onClick={(event) => { event.stopPropagation(); setRelationEditorClosing(false); setEditingRelation({ sourceId: source.id, targetId: target.id, type }); }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if(quickThought&&(quickBlankClick.current||Date.now()<suppressContextMenuUntilRef.current))return; setContextMenu({ kind: 'relation', sourceId: source.id, targetId: target.id, type, x: event.clientX, y: event.clientY, openedAt: Date.now() }); }} />;
           })}
           {renderedConnections.parents.map(({node,parent,extra}) => {
             const parentSize = nodeSizesRef.current.get(parent.id) || nodeSizes.get(parent.id) || { width: parent.manualWidth || 224, height: parent.manualHeight || 110 };
             const nodeSize = nodeSizesRef.current.get(node.id) || nodeSizes.get(node.id) || { width: node.manualWidth || 224, height: node.manualHeight || 110 };
             const active = activeIds.has(parent.id) && activeIds.has(node.id);
-            const folding = foldingId && graph.isDescendant(node.id,foldingId);
-            const revealing = (revealingId && graph.isDescendant(node.id,revealingId)) || restoringIds.has(node.id);
+            const folding = foldingId && graph.branchContains(node.id,foldingId);
+            const revealing = (revealingId && graph.branchContains(node.id,revealingId)) || restoringIds.has(node.id);
             const deleting = deletingIds.has(node.id) || deletingIds.has(parent.id);
             const connectionKey = `parent:${parent.id}:${node.id}`;
             // A Pi card that is still running gets a light travelling along the line into it.
             const flowing = node.type === 'action' && node.status === 'running';
-            const line = <path key={extra ? `${parent.id}>${node.id}` : node.id} data-parent-id={parent.id} data-child-id={node.id} data-connection-key={connectionKey} data-connection-kind="parent" pathLength="1" markerEnd="url(#connection-arrow)" className={`${active ? 'connection active' : 'connection'} ${extra ? 'extra-parent' : ''} ${selectedConnections.some((item) => item.key === connectionKey) ? 'line-selected' : ''} ${relationDrag?.intent==='reparent' && !relationDrag.extra && !extra && relationDrag.targetId===node.id ? 'reparent-preview' : ''} ${node.id === newNodeId ? 'newborn' : ''} ${folding ? 'folding' : ''} ${revealing ? 'revealing' : ''} ${deleting ? 'deleting' : ''}`} d={connectionPath('parent', parent, node, parentSize, nodeSize)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if(quickThought&&(quickBlankClick.current||Date.now()<suppressContextMenuUntilRef.current))return; setContextMenu({ kind: 'parent', childId: node.id, parentId: parent.id, x: event.clientX, y: event.clientY, openedAt: Date.now() }); }} />;
+            const line = <path key={extra ? `${parent.id}>${node.id}` : node.id} data-parent-id={parent.id} data-child-id={node.id} data-connection-key={connectionKey} data-connection-kind="parent" style={{strokeWidth:edgeWidth(graph.depth.get(parent.id))}} pathLength="1" markerEnd="url(#connection-arrow)" className={`${active ? 'connection active' : 'connection'} ${extra ? 'extra-parent' : ''} ${selectedConnections.some((item) => item.key === connectionKey) ? 'line-selected' : ''} ${relationDrag?.intent==='reparent' && !relationDrag.extra && !extra && relationDrag.targetId===node.id ? 'reparent-preview' : ''} ${node.id === newNodeId ? 'newborn' : ''} ${folding ? 'folding' : ''} ${revealing ? 'revealing' : ''} ${deleting ? 'deleting' : ''}`} d={connectionPath('parent', parent, node, parentSize, nodeSize)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if(quickThought&&(quickBlankClick.current||Date.now()<suppressContextMenuUntilRef.current))return; setContextMenu({ kind: 'parent', childId: node.id, parentId: parent.id, x: event.clientX, y: event.clientY, openedAt: Date.now() }); }} />;
             return flowing ? <React.Fragment key={extra ? `${parent.id}>${node.id}` : node.id}>{line}<path className="connection-flow" data-parent-id={parent.id} data-child-id={node.id} data-connection-key={connectionKey} data-connection-kind="parent" pathLength="1" aria-hidden="true" d={connectionPath('parent', parent, node, parentSize, nodeSize)} /></React.Fragment> : line;
           })}
         </svg>
@@ -6614,7 +6731,7 @@ function App() {
             const detailLevel = !textThought && previewEnabled && viewport.zoom < 0.54 ? 'summary' : 'full';
             const readingSize = node.manualWidth && !(node.type==='thought'&&node.attachments?.length&&!node.manualHeight) ? 'manual-size' : node.content.length > 650 ? 'long-answer' : node.content.length > 220 ? 'medium-answer' : 'short-answer';
             const mediaTitle=node.type==='thought'&&node.attachments?.some(item=>item.name===node.title)&&!node.content?'':node.title;
-            const displayTitle = mediaTitle || node.prompt || node.content || (node.type==='thought'?say('空想法','Empty idea'):tr('未命名节点', 'Untitled node'));
+            const displayTitle = mediaTitle || (node.status==='draft' ? node.title : '') || node.prompt || node.content || (node.type==='thought'?say('空想法','Empty idea'):tr('未命名节点', 'Untitled node'));
             const longPreviewTitle = [...(displayTitle || '')].length > 13;
             // Let CSS interpolate these dimensions from --semantic. Updating
             // a CSS variable on the world every animation frame is smoother
@@ -6628,10 +6745,10 @@ function App() {
             const previewTitleLines = Math.min(4, Math.max(1, Math.ceil([...displayTitle].length / Math.max(7, Math.floor((previewWidth - 30) / 22)))));
             const previewHeight = longPreviewTitle ? Math.min(224, 84 + previewTitleLines * 32) : 110;
             const previewFullHeight = previewFullSizes.get(node.id)?.height || (node.content.length > 650 ? 390 : node.content.length > 220 ? 285 : 180);
-            const childCount = graph.children.get(node.id)?.length || 0;
-            const hiddenCount = graph.descendantCount.get(node.id) || 0;
-            const folding = foldingId && graph.isDescendant(node.id,foldingId);
-            const revealing = (revealingId && graph.isDescendant(node.id,revealingId)) || restoringIds.has(node.id);
+            const childCount = graph.branchCount.get(node.id) || 0;
+            const hiddenCount = childCount;
+            const folding = foldingId && graph.branchContains(node.id,foldingId);
+            const revealing = (revealingId && graph.branchContains(node.id,revealingId)) || restoringIds.has(node.id);
             return (
               <SurfaceErrorBoundary
                 key={node.id}
@@ -6645,7 +6762,7 @@ function App() {
                   showThinking={shouldShowNodeThinking(node)} tabIndex={node.id===selectedId?0:-1}
                   className={`node ${node.type} ${readingSize} ${textThought ? 'text-thought' : ''} ${quickThought && quickEditor?.id === node.id ? 'quick-editing' : ''} ${relationDrag?.targetId === node.id ? 'connection-target' : ''} ${relationDrag?.invalidTargetId === node.id ? 'connection-invalid' : ''} ${previewLayoutActive && !node.manualWidth && !textThought ? 'preview-reserve' : ''} ${node.color ? 'colored' : ''} ${longPreviewTitle ? 'preview-long-title' : ''} ${selectedNode ? 'selected' : ''} ${node.id === selectedId && selectedIds.size > 1 ? 'primary-selected' : ''} ${muted ? 'muted' : ''} ${dragging?.started && dragging.ids.includes(node.id) ? 'dragging' : ''} ${resizing?.id === node.id ? 'resizing' : ''} ${editingNode === node.id ? 'inline-editing' : ''} ${node.id === newNodeId ? 'newborn' : ''} ${folding ? 'folding' : ''} ${revealing ? 'revealing' : ''} ${deletingIds.has(node.id) ? 'deleting' : ''} ${detailLevel}`}
                   style={{ transform: `translate(${node.x}px, ${node.y}px)`, '--full-width': `${fullWidth}px`, '--preview-width': `${previewWidth}px`, '--preview-height': `${previewHeight}px`, '--preview-title-height': `${previewTitleLines * 1.2}em`, '--full-card-height': `${Math.max(previewHeight, previewFullHeight)}px`, '--preview-content-top': `${longPreviewTitle ? 96 : 69}px`, ...(node.color ? { '--node-tint': node.color, '--node-accent': groupAccentColor(node.color) } : {}), ...(node.manualWidth ? { '--full-height': `${node.manualHeight || 110}px`, '--full-read-height': `${Math.max(0, (node.manualHeight || 110) - 82)}px` } : {}), ...(editingNode === node.id && inlineEditSize ? { '--edit-width': `${inlineEditSize.width}px`, '--edit-height': `${inlineEditSize.height}px` } : {}) }}
-                  view={{comfyTools:comfyPlugin.enabled,vaultTools:vaultPlugin.enabled,dragHint:say('拖动标题或边框移动；空格拖动平移画布','Drag title or border to move; Space-drag to pan'),captionless:node.type==='thought'&&!!node.attachments?.length&&!mediaTitle&&!node.content,editing:editingNode===node.id,editDraft:editingNode===node.id?editDraft:null,previewContentPhase,displayTitle,childCount,hiddenCount,collapsed:collapsedIds.has(node.id),branching:branchingFrom===node.id}}
+                  view={{nativeMode:!native.legacy,comfyTools:comfyPlugin.enabled,vaultTools:vaultPlugin.enabled,dragHint:say('拖动标题或边框移动；空格拖动平移画布','Drag title or border to move; Space-drag to pan'),captionless:node.type==='thought'&&!!node.attachments?.length&&!mediaTitle&&!node.content,editing:editingNode===node.id,editDraft:editingNode===node.id?editDraft:null,previewContentPhase,displayTitle,childCount,hiddenCount,collapsed:collapsedIds.has(node.id),branching:branchingFrom===node.id}}
                 />
               </SurfaceErrorBoundary>
             );
@@ -6672,12 +6789,18 @@ function App() {
               <button type="button" className="mobile-composer-dismiss" aria-label={tr('取消创建分支','Cancel branch')} onClick={closeBranch}>×</button>
             </div>
             <div className="composer-context-row">{renderModeSwitch()}
-              <div className="composer-context">{tr(`新分支 · 从「${branchSource.title}」开始`,`New branch · from “${branchSource.title}”`)}</div>
+              <div className="composer-context">{continuing?tr('本卡续聊','Continue here'):tr(`新分支 · 从「${branchSource.title}」开始`,`New branch · from “${branchSource.title}”`)}</div>
+              <select className="child-kind" aria-label={tr('子节点类型','Child type')} value={continuing?'continue':edgeKind} onChange={e=>setChildKind(e.target.value)}>
+                <option value="trunk" disabled={hasTrunk(branchSource.id)}>{tr('主干','Main line')}</option>
+                <option value="branch">{tr('分支','Branch')}</option>
+                {nativeConversation && branchSource.type==='conversation' && <option value="continue">{tr('本卡续聊','Continue here')}</option>}
+              </select>
+              {nativeConversation && !continuing && !draft.trim() && !attachments.length && <button className="context-toggle" onClick={()=>createNative({parent:branchSource,kind:edgeKind,defer:true})}>{tr('先建空卡','Create empty card')}</button>}
               {renderPiSessionPills(branchSource)}
-              <button className={`context-toggle ${contextInspectorOpen ? 'active' : ''}`} onClick={() => setContextInspectorOpen((value) => !value)}>{text('context')} {contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} · {tr('附件','Attachments')} {contextAttachments(nodes, branchSource.id, attachments, [...excludedContextIds], pendingContextRelations).length}</button>
+              {!nativeConversation && <button className={`context-toggle ${contextInspectorOpen ? 'active' : ''}`} onClick={() => setContextInspectorOpen((value) => !value)}>{text('context')} {contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} · {tr('附件','Attachments')} {contextAttachments(nodes, branchSource.id, attachments, [...excludedContextIds], pendingContextRelations).length}</button>}
               <button className="composer-close" aria-label={tr('取消创建分支','Cancel branch')} onClick={closeBranch}>×</button>
             </div>
-            {contextInspectorOpen && <div className="context-inspector"><header><strong>{tr("上下文组装","Context assembly")}</strong><span>{tr("勾选节点决定是否组装；长节点可选择原文或压缩版","Select nodes to include; long nodes can use original or compressed text")}</span></header><p className="context-summary">{tr(`当前将发送 ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} 条上下文；已排除 ${excludedContextIds.size} 条。排除节点会同时移除它携带的附件，但不会删除画布上的关系。`,`Sending ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} context nodes; ${excludedContextIds.size} excluded. Excluding a node also excludes its attachments, without deleting any links.`)}</p><ContextAssemblyList entries={contextPlan(nodes, branchSource.id, [], pendingContextRelations)} excludedIds={excludedContextIds} onToggleNode={(nodeId) => setExcludedContextIds((current) => { const next = new Set(current); if (next.has(nodeId)) next.delete(nodeId); else next.add(nodeId); return next; })} onClear={() => setExcludedContextIds(new Set(contextPlan(nodes, branchSource.id, [], pendingContextRelations).map(({ node }) => node.id)))} onReset={() => { setExcludedContextIds(new Set()); setContextVersionSelections({}); }} versionSelections={contextVersionSelections} onVersionChange={(nodeId, version) => setContextVersionSelections((current) => ({ ...current, [nodeId]: version }))} promptOptions={contextPrompts} selectedPromptIds={selectedContextPromptIds} onPromptChange={setSelectedContextPromptIds} compressionEnabled={contextCompressionSettings.enabled && nodeType === 'conversation'} compressionModelKey={activeCompressionModelKey} tr={tr} /></div>}
+            {!nativeConversation && contextInspectorOpen && <div className="context-inspector"><header><strong>{tr("上下文组装","Context assembly")}</strong><span>{tr("勾选节点决定是否组装；长节点可选择原文或压缩版","Select nodes to include; long nodes can use original or compressed text")}</span></header><p className="context-summary">{tr(`当前将发送 ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} 条上下文；已排除 ${excludedContextIds.size} 条。排除节点会同时移除它携带的附件，但不会删除画布上的关系。`,`Sending ${contextPlan(nodes, branchSource.id, [...excludedContextIds], pendingContextRelations).length} context nodes; ${excludedContextIds.size} excluded. Excluding a node also excludes its attachments, without deleting any links.`)}</p><ContextAssemblyList entries={contextPlan(nodes, branchSource.id, [], pendingContextRelations)} excludedIds={excludedContextIds} onToggleNode={(nodeId) => setExcludedContextIds((current) => { const next = new Set(current); if (next.has(nodeId)) next.delete(nodeId); else next.add(nodeId); return next; })} onClear={() => setExcludedContextIds(new Set(contextPlan(nodes, branchSource.id, [], pendingContextRelations).map(({ node }) => node.id)))} onReset={() => { setExcludedContextIds(new Set()); setContextVersionSelections({}); }} versionSelections={contextVersionSelections} onVersionChange={(nodeId, version) => setContextVersionSelections((current) => ({ ...current, [nodeId]: version }))} promptOptions={contextPrompts} selectedPromptIds={selectedContextPromptIds} onPromptChange={setSelectedContextPromptIds} compressionEnabled={contextCompressionSettings.enabled && nodeType === 'conversation'} compressionModelKey={activeCompressionModelKey} tr={tr} /></div>}
             {renderPiRunningStrip(branchSource)}
             <button type="button" className={`mobile-composer-plus ${mobileComposerToolsOpen ? 'open' : ''}`} aria-label={say('更多输入选项','More composer options')} aria-expanded={mobileComposerToolsOpen} onClick={() => setMobileComposerToolsOpen((v) => !v)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
             <SuggestTextarea value={draft} onChange={setDraft} onSubmit={runningPiSource(branchSource) ? () => void sendToRunningPi(branchSource, 'followUp') : createBranch} onModSubmit={runningPiSource(branchSource) ? () => void sendToRunningPi(branchSource, 'steer') : undefined} placeholder={comfyPlugin.active ? comfyPlugin.placeholder : aiControlPlugin.active ? aiControlPlugin.placeholder : debatePlugin.active ? debatePlugin.placeholder : nodeType === 'draw' ? tr('描述要画的图，新节点会接在画布右侧……','Describe the diagram; new cards are added to the right…') + (drawThinkingOn ? tr('（思考已开启，会更慢）','(thinking is on, so it is slower)') : '') : nodeType === 'action' && actionRunner === 'pi' ? (runningPiSource(branchSource) ? tr('给正在运行的 Pi 补充指令：回车排队，⌘/Ctrl+回车立即引导','Tell the running Pi more: Enter queues, Cmd/Ctrl+Enter steers now') : tr('让 Pi 接着做什么……','What should Pi do next…') + '  ' + (effectiveFolder ? tr('@ 引用文件 · / 命令和技能 · ! 直接运行命令', '@ files · / commands and skills · ! run a command') : tr('/ 命令和技能 · ! 直接运行命令', '/ commands and skills · ! run a command'))) : tr('沿着这个节点继续思考，或交给 AI 执行……','Continue from this node, or ask AI to act…')} {...suggestProps} />
@@ -6687,7 +6810,7 @@ function App() {
               {debatePlugin.active && debatePlugin.renderComposerControls()}
               {comfyPlugin.active && comfyPlugin.renderComposerControls()}
               {nodeType === 'action' && renderActionRunnerControls()}
-              {nodeType === 'conversation' && <span className="parallel-anchor">
+              {native.legacy && nodeType === 'conversation' && <span className="parallel-anchor">
                 <button
                   type="button"
                   className={`parallel-toggle ${parallelMode ? 'active' : ''} ${parallelMenuOpen ? 'open' : ''}`}
@@ -6830,9 +6953,9 @@ function App() {
       {inspectorOpen && selected && selectedIds.size === 1 ? (
         <SurfaceErrorBoundary variant="panel" resetKey={selected.id} tr={tr} onClose={closeInspector}>
           <Inspector ctx={{
-            selected, nodes, activePath, activeCanvas, closing: inspectorClosing, uiLanguage,
+            selected, nodes, activePath, activeCanvas, closing: inspectorClosing, uiLanguage, nativeMode:!native.legacy,
             tr, say, text, copy, statusLabel, systemText, canEditCard, NODE_COLORS, colorLabel,
-            model, setModel, modelOptions, retryGeneration, stopGeneration, stopAgentJob, approveAction: () => approveAction(), openWorkspaceDirectory,
+            model:native.legacy?model:native.model, setModel:native.legacy?setModel:native.setModel, modelOptions:native.legacy?modelOptions:native.models, retryGeneration, stopGeneration, stopAgentJob, approveAction: () => approveAction(), openWorkspaceDirectory,
             editingNode, editDraft, setEditDraft, startEditingNode: () => startEditingNode(), saveNodeEdit, cancelEdit: () => setEditingNode(false),
             setNodes, selectNode, startBranch,
             askAnotherAngle: () => { setNodeType('conversation'); setDraft(tr(`请使用另一个角度重新回答：${selected?.content || ''}`,`Answer from another angle: ${selected?.content || ''}`)); startBranch(selected); },
@@ -7098,6 +7221,7 @@ function App() {
             onOpenSearch={() => { setSearchOpen(true); }}
             model={model}
             setModel={setModel}
+            nativeControls={nativeControls} legacy={native.legacy}
             modelOptions={modelOptions}
             draft={draft}
             setDraft={setDraft}

@@ -1,3 +1,4 @@
+import conversationTree from './conversation-tree.mjs';
 import common from './common.mjs';
 import actions from './actions.mjs';
 import settings from './settings.mjs';
@@ -18,7 +19,7 @@ export function buildCatalog(copy, phrases, complete, extras = []) {
     for (const [key, value] of Object.entries(copy[locale] || {})) if (copy.en[key]) catalog[locale][copy.en[key]] = value;
     Object.assign(catalog[locale], phrases[locale], complete[locale]);
   }
-  for (const section of [common, actions, settings, workflow, contextPromptTranslations, comfyui, aiControl, debate, vaultBridge, ...extras]) {
+  for (const section of [common, actions, settings, workflow, conversationTree, contextPromptTranslations, comfyui, aiControl, debate, vaultBridge, ...extras]) {
     for (const line of section.split('\n').filter(line => line.trim())) {
       const row = line.split('|');
       if (row.length !== locales.length + 1 || row.some(value => !value.trim())) throw new Error(`Invalid localization row: ${row[0]}`);

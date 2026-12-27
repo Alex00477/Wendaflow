@@ -1,0 +1,37 @@
+.native-controls, .native-controls button {display:inline-flex;align-items:center;gap:5px;min-width:0}
+.native-controls {position:relative;max-width:100%;flex:1 1 auto;flex-wrap:wrap}
+.native-controls button,.native-controls select,.child-kind,.node .native-continue {
+  border-radius:8px;border:1px solid color-mix(in srgb,currentColor 15%,transparent);background:transparent;color:inherit;
+  height:28px;font:inherit;font-size:12px;padding:0 7px;cursor:pointer;white-space:nowrap;
+}
+.native-controls select,.native-controls .native-folder {max-width:min(185px,29vw);overflow:hidden;text-overflow:ellipsis;display:block}
+.native-controls option,.child-kind option,.understanding option {background:Canvas;color:CanvasText}
+.native-controls .native-mode {flex-shrink:0;border:0}
+.native-mode i {display:inline-block;background:#89938e80;width:24px;height:14px;border-radius:7px;padding:2px}
+.native-mode i:after {content:'';display:block;width:10px;height:10px;background:white;border-radius:50%;box-shadow:0 1px 3px #0002}
+.native-mode[aria-checked=true] i {background:#278967}
+.native-mode[aria-checked=true] i:after {transform:translateX(10px)}
+.native-error {color:#cc493c;font-size:12px;flex-basis:100%;overflow-wrap:anywhere}
+/* Tree positions follow live card measurements. A separate transform tween
+   would leave cards behind the endpoints of the already updated SVG paths. */
+.canvas .node:is(.conversation,[data-tree-edge]) {
+  transition:opacity .16s,box-shadow .18s,border-color .18s,background-color .18s;
+}
+.node-topline .node-kind {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .understanding {max-width:65%;min-width:84px;cursor:pointer;border:0;background:transparent;font-size:11px;color:inherit;padding:0;line-height:16px}
+.node .understanding[data-level=unknown] {color:#d04443}
+.node .understanding[data-level=understood] {color:#239065}
+.node .native-continue {font-size:11px;height:22px;margin:0 0 4px;color:inherit;opacity:.8}
+.native-history {font-size:12px;margin:5px 0;overflow:auto;max-height:150px;white-space:pre-wrap;overflow-wrap:anywhere}
+.native-history summary {cursor:pointer}
+.cm-turn .native-history {max-height:50vh;font-size:14px}
+.native-approval {position:fixed;z-index:99999;top:12%;left:50%;transform:translateX(-50%);width:min(620px,90vw);background:Canvas;color:CanvasText;padding:22px;border-radius:16px;box-shadow:0 12px 70px #0004;overflow:auto;max-height:75vh;overflow-wrap:anywhere}
+.native-approval pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:#8881}
+.native-approval button {padding:8px 16px;border:1px solid #8887;border-radius:8px;margin-inline-end:12px;cursor:pointer}
+.native-approval button:last-child {background:#277653;color:white}
+.native-controls button:hover,.native-continue:hover {background:#8882}
+@media (max-width:700px) {
+  .native-controls {gap:3px}
+  .native-controls select,.native-controls .native-folder {max-width:110px}
+  .composer-context-row:has(.child-kind) {flex-wrap:wrap}
+}

@@ -39,6 +39,8 @@ export function Inspector({ ctx }) {
     setNodes((items) => items.map((node) => (node.id === selected.id ? { ...node, ...changes } : node)));
   const isGroup = selected.type === "group";
   const isConversation = selected.type === "conversation";
+  const native = isConversation && ctx.nativeMode;
+  const point = selected.codex?.head || selected.codex?.base;
   const isAction = selected.type === "action";
   const typeLabel = isGroup ? tr("分组框", "Group frame") : isConversation ? copy.chat : isAction ? copy.action : copy.idea;
   const state = isConversation || isAction ? statusLabel(selected.status, uiLanguage) : "";
@@ -216,9 +218,9 @@ export function Inspector({ ctx }) {
                   <Button kind="primary" className="small" disabled={!selected.prompt} onClick={() => retryGeneration(selected, model)}>
                     {tr("修复连接后重试", "Retry after fixing connection")}
                   </Button>
-                  <Button className="small" onClick={onOpenSettings}>
+                  {!native && <Button className="small" onClick={onOpenSettings}>
                     {text("settings")}
-                  </Button>
+                  </Button>}
                 </>
               }
             >
@@ -355,7 +357,7 @@ export function Inspector({ ctx }) {
                 onChange={setLinkType}
                 items={[["inherit", linkNames.inherit], ["reference", linkNames.reference], ["merge", linkNames.merge]]}
               />
-              <p className="ix-help" key={linkType}>{linkHelp}</p>
+              <p className="ix-help" key={linkType}>{native ? tr("改连和编辑卡片不会改变已保存的 Codex 对话。", "Relinking or editing cards leaves saved Codex conversations unchanged.") : linkHelp}</p>
               <Button className={`ix-wide${linkingFrom === selected.id ? " active" : ""}`} onClick={() => setLinkingFrom((current) => (current === selected.id ? null : selected.id))}>
                 <Icon name="link" />{" "}
                 {linkingFrom === selected.id
@@ -419,14 +421,22 @@ export function Inspector({ ctx }) {
 
           <div className={`ix-fold${contextOpen ? " open" : ""}`}>
             <button type="button" className="ix-fold-head" aria-expanded={contextOpen} onClick={() => setContextOpen((value) => !value)}>
-              <strong>{`${tr("上下文", "Context")} · ${activePath.length}`}</strong>
+              <strong>{`${tr("上下文", "Context")} · ${native ? "Codex CLI" : activePath.length}`}</strong>
               <span>
                 {contextOpen ? tr("收起", "Collapse") : tr("展开", "Expand")}
                 <Icon name="chevron" className={contextOpen ? "turn" : ""} />
               </span>
             </button>
             <Collapse open={contextOpen}>
-              {activePath.length ? (
+              {native ? (
+                <div className="ix-record">
+                  {point ? <dl>
+                    <dt>Thread</dt><dd>{String(point.threadId)}</dd>
+                    <dt>Turn</dt><dd>{String(point.turnId)}</dd>
+                    {selected.codex?.workspace && <><dt>cwd</dt><dd>{String(selected.codex.workspace)}</dd></>}
+                  </dl> : <p>{tr("当前节点没有继承上下文。", "This node has no inherited context.")}</p>}
+                </div>
+              ) : activePath.length ? (
                 <div className="ix-path">
                   {activePath.map((node, index) => (
                     <button key={node.id} type="button" className={node.id === selected.id ? "active" : ""} onClick={() => selectNode(node.id)}>
@@ -441,7 +451,7 @@ export function Inspector({ ctx }) {
               ) : (
                 <Row title={tr("当前节点没有继承上下文。", "This node has no inherited context.")} />
               )}
-              {isConversation && record && (
+              {isConversation && !native && record && (
                 <div className="ix-record">
                   <dl>
                     <dt>{tr("模型", "Model")}</dt><dd>{record.provider} · {record.model}</dd>

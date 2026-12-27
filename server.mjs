@@ -18,6 +18,7 @@ import {canvasStorage} from './canvas-storage.mjs';
 import { createAgentApi, agentApiEnabled, ConflictError } from './src/agent-api/index.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import {codexRoute} from './src/agents/codex-routes.mjs';
 import { fileURLToPath } from 'node:url';
 import { piProvidersFromProfiles, fallbackPiModel } from './src/agents/pi-models.mjs';
 import path from 'node:path';
@@ -1725,6 +1726,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (agentApi && await agentApi.handle(req, res)) return;
   if (req.method === 'OPTIONS') { res.writeHead(204, allowedHeaders); res.end(); return; }
+  if (!PUBLIC_WEB && req.url?.startsWith('/native/')) return codexRoute(req,res,{readJson,reply,isLocalBrowserOrigin,allowedHeaders});
   if (req.method === 'GET' && req.url === '/health') { reply(res, 200, { ok: true, service: 'branchspace-local-proxy' }); return; }
   const pluginRoute = plugins.route(req.method, req.url);
   if (pluginRoute) {

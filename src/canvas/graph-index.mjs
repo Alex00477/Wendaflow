@@ -11,14 +11,23 @@ function makeGraphApi(nodes, byId, children, descendantCount, start, end, order)
   function isDescendant(id,parent){return start.has(id)&&start.has(parent)&&start.get(parent)<start.get(id)&&start.get(id)<end.get(parent);}
   function ancestors(id){const path=[],seen=new Set();let cursor=byId.get(id);while(cursor&&!seen.has(cursor.id)){path.push(cursor);seen.add(cursor.id);cursor=byId.get(cursor.parentId);}return path.reverse();}
   function ancestorIds(ids){const result=new Set(),stack=[...ids];while(stack.length){const node=byId.get(stack.pop());if(!node||result.has(node.id))continue;result.add(node.id);if(node.parentId)stack.push(node.parentId);if(node.extraParentIds)stack.push(...node.extraParentIds);}return result;}
+  const depth=new Map(), branchCount=new Map();
+  for (const id of order) {
+    const node=byId.get(id);
+    depth.set(id,depth.has(node.parentId)?depth.get(node.parentId)+1:0);
+    if (node.edgeKind!=='trunk' && byId.has(node.parentId)) branchCount.set(node.parentId,(branchCount.get(node.parentId)||0)+1+descendantCount.get(id));
+  }
+  function branchContains(id,parent) {
+    return isDescendant(id,parent) && (children.get(parent)||[]).some(child=>byId.get(child).edgeKind!=='trunk' && (child===id || isDescendant(id,child)));
+  }
   function visibleNodes(collapsed){
     if(!collapsed.size)return nodes;
     const delta=new Int32Array(order.length+1);
-    for(const id of collapsed)if(start.has(id)){delta[start.get(id)+1]++;delta[end.get(id)]--;}
+    for(const id of collapsed)for(const child of children.get(id)||[])if(byId.get(child).edgeKind!=='trunk'){delta[start.get(child)]++;delta[end.get(child)]--;}
     const hidden=new Set();let depth=0;for(let i=0;i<order.length;i++){depth+=delta[i];if(depth>0)hidden.add(order[i]);}
     return nodes.filter(node=>!hidden.has(node.id));
   }
-  return {byId,children,descendantCount,isDescendant,ancestors,ancestorIds,visibleNodes,_nodes:nodes,_start:start,_end:end,_order:order};
+  return {byId,children,depth,branchCount,branchContains,descendantCount,isDescendant,ancestors,ancestorIds,visibleNodes,_nodes:nodes,_start:start,_end:end,_order:order};
 }
 
 export function createGraphIndex(nodes) {

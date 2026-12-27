@@ -10,6 +10,14 @@ import { ActionWorklog } from "../components/ActionWorklog.jsx";
 import { RunnerMark } from "../components/ModelMenu.jsx";
 import { ideaDisplayContent } from "./ideaContent.mjs";
 
+export function ConversationHistory({node,tr}) {
+  if (node.type!=='conversation' || !node.previousAnswers?.length) return null;
+  return <details className="native-history" onPointerDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}>
+    <summary>{tr('历史对话','Previous messages')} · {node.previousAnswers.length}</summary>
+    {node.previousAnswers.map((a,i)=><div key={i}><strong>{a.prompt}</strong><p>{a.content}</p></div>)}
+  </details>;
+}
+
 // A finished "plan first" card: the plan's steps as a checklist, so only the kept ones are carried out.
 export function PlanReady({ node, tr, executePlan }) {
   const steps = useMemo(() => planSteps(node.content), [node.content]);
@@ -112,6 +120,16 @@ export function CardContent({
               ? copy.idea
               : node.model}
         </span>
+        {node.type === 'conversation' && (
+          <select className="understanding" data-level={node.understanding}
+            aria-label={tr('理解程度','Understanding')} value={node.understanding || 'unknown'}
+            onPointerDown={stopNonRightDown} onClick={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}
+            onChange={e=>actions.setUnderstanding(node.id,e.target.value)}>
+            <option value="understood">🟢 {tr('已理解','Understood')}</option>
+            <option value="unknown">🔴 {tr('尚未理解','Not understood yet')}</option>
+            <option value="later">⚪ {tr('暂时搁置','Set aside')}</option>
+          </select>
+        )}
         <span className="node-flags">
           {node.favorite && "★"}
           {node.completed && "✓"}
@@ -130,6 +148,11 @@ export function CardContent({
           </span>
         )}
       </div>}
+      <ConversationHistory node={node} tr={tr}/>
+      {node.type==='conversation' && view.nativeMode && !editing && !['queued','thinking','streaming'].includes(node.status) &&
+        <button className="native-continue" onPointerDown={stopNonRightDown} onClick={e=>{e.stopPropagation();startBranch(node,{continueHere:true});}}>
+          {node.codex?.head || node.codex?.base ? tr('本卡续聊','Continue here') : tr('新建原生会话','Start native session')} →
+        </button>}
       {!!assets.length && (
         <div className="output-assets">
           {assets.map((asset) => (

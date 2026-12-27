@@ -3,7 +3,7 @@ import { buildThread, listThreads, newestLeaf, threadMessage } from "../canvas/t
 import { AgentControls } from "../cards/AgentControls.jsx";
 import { ChangesPanel } from "../cards/ChangesPanel.jsx";
 import { UsageLine } from "../cards/UsageLine.jsx";
-import { PlanReady } from "../cards/CardContent.jsx";
+import { ConversationHistory, PlanReady } from "../cards/CardContent.jsx";
 import { ActionWorklog } from "./ActionWorklog.jsx";
 import { BrandMark } from "./BrandMark.jsx";
 import { ContextMenu } from "./ContextMenu.jsx";
@@ -191,6 +191,7 @@ const ChatTurn = memo(function ChatTurn({
         </div>
       )}
 
+      <ConversationHistory node={node} tr={tr}/>
       {message.question && (
         <div className="cm-user-wrap">
           <div className={`cm-user-pill ${isAction ? "is-action-task" : ""}`}>
@@ -450,7 +451,7 @@ export function ChatModeView({
   onOpenSearch,
   model,
   setModel,
-  modelOptions,
+  modelOptions, nativeControls, legacy,
   draft,
   setDraft,
   attachments,
@@ -615,7 +616,7 @@ export function ChatModeView({
     stickRef.current = true;
     setForkTarget(null);
     onClearExternalFork?.();
-    onSendMessage({ parentNode, text, mode: isActionMode ? "action" : "conversation" });
+    onSendMessage({ parentNode, text, fork: Boolean(forkTarget), mode: isActionMode ? "action" : "conversation" });
   };
 
   const handleModSubmit = () => {
@@ -766,7 +767,7 @@ export function ChatModeView({
               {renderActionRunnerControls?.(effectiveParent)}
             </div>
           ) : (
-            <div className="cm-model-picker cm-ctrl-swap" key="chat-model-picker" ref={modelMenuRef}>
+            <>{nativeControls}{legacy && <div className="cm-model-picker cm-ctrl-swap" key="chat-model-picker" ref={modelMenuRef}>
               <button
                 type="button"
                 className={`cm-model-trigger ${modelMenuOpen ? "open" : ""}`}
@@ -800,7 +801,7 @@ export function ChatModeView({
                   })}
                 </div>
               )}
-            </div>
+            </div>}</>
           )}
         </div>
 
