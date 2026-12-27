@@ -1,0 +1,84 @@
+import { isId, safeName } from './document.mjs';
+
+export const STATES = ['尚未理解', '已理解', '暂时搁置'];
+export const STATE_COLORS = ['🔴', '🟢', '⚪'];
+export const stateFromWeb = value => ({ understood: STATES[1], later: STATES[2] })[value] || STATES[0];
+const header = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)(^---[ \t]*\r?$|^\.\.\.[ \t]*\r?$)\n?/m;
+const scalar = /^(["']?)(wf-id|理解程度|title)\1\s*:[ \t]*(.*)$/;
+
+export function noteInfo(raw, fallback = '') {
+  const front = header.exec(raw);
+  const hasHeader = front?.index === 0;
+  const body = hasHeader ? raw.slice(front[0].length) : raw;
+  const rows = hasHeader ? front[1].split(/\r?\n/) : [];
+  const values = {}, duplicate = new Set();
+  for (const line of rows) {
+    const match = line.match(scalar);
+    if (!match) continue;
+    const key = match[2];
+    if (Object.hasOwn(values, key)) duplicate.add(key);
+    const value = match[3].replace(/\s+#.*$/, '').trim();
+    values[key] = value.replace(/^(['"])(.*)\1$/, '$2');
+  }
+  const id = values['wf-id'];
+  return { id: isId(id) && !duplicate.has('wf-id') ? id : null, body, front: hasHeader ? front[0] : '',
+    title: values.title || body.match(/^#[ \t]+(.+?)\s*$/m)?.[1] || fallback,
+    state: values['理解程度'] || STATES[0], duplicate };
+}
+
+export function setProperty(raw, key, value) {
+  if (!(key === 'wf-id' && isId(value)) && !(key === '理解程度' && STATES.includes(value))) throw Error('属性值无效。');
+  const { front, body, duplicate } = noteInfo(raw);
+  if (duplicate.has(key)) throw Error('同名属性出现多次，请先在原生编辑器整理。');
+  const nl = raw.includes('\r\n') ? '\r\n' : '\n';
+  if (!front) {
+    if (/^\uFEFF?---/.test(raw)) throw Error('属性区未闭合，请先修复笔记。');
+    return ['---', key + ': ' + value, '---', raw].join(nl);
+  }
+  const lines = front.split(nl);
+  const index = lines.findIndex(line => line.match(scalar)?.[2] === key);
+  if (index < 0) lines.splice(1, 0, key + ': ' + value);
+  else {
+    const line = lines[index], before = line.slice(0, line.indexOf(':') + 1), old = line.slice(before.length);
+    if (/^\s*[>|[{&*!]/.test(old) || /^\s+\S/.test(lines[index + 1] || '')) throw Error('属性不是单行值，请在原生编辑器修改。');
+    const comment = old.match(/\s+#.*$/)?.[0] || '';
+    lines[index] = before + ' ' + value + comment;
+  }
+  return lines.join(nl) + body;
+}
+
+export function makeNote(id, type, title, content = '', state = STATES[0]) {
+  if (!isId(id)) throw Error('笔记标识无效。');
+  const lines = ['---', 'wf-id: ' + id];
+  if (type === 'conversation') lines.push('理解程度: ' + (STATES.includes(state) ? state : STATES[0]));
+  lines.push('---', '# ' + (String(title || '').replace(/[\r\n]+/g, ' ').trim() || '空白卡片'), '');
+  if (content) lines.push(content, '');
+  return lines.join('\n');
+}
+
+export const firstTitle = (prompt, type) => safeName(prompt, type === 'diagram' ? '独立图表' : type === 'thought' ? '随想' : '空白问题');
+export const marker = requestId => '%% wendaflow-answer ' + requestId + ' %%';
+export function appendAnswer(raw, pending) {
+  if (noteInfo(raw).id !== pending.noteId) throw Error('笔记标识已变化，未追加回答。');
+  const flag = marker(pending.id);
+  if (raw.includes(flag)) return raw;
+  const nl = raw.includes('\r\n') ? '\r\n' : '\n';
+  const joiner = raw.endsWith(nl + nl) ? '' : raw.endsWith(nl) ? nl : nl + nl;
+  const section = ['## 问题', pending.question, '', '## 回答', pending.answer, '', flag, ''].join('\n');
+  return raw + joiner + section.replace(/\r?\n/g, nl);
+}
+
+// A minimal edit keeps the active CodeMirror document's selection, undo history
+// and any concurrent changes outside the modified range intact.
+export function textEdit(before, after) {
+  let start = 0, end = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  while (end < before.length - start && end < after.length - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  return { start, end: before.length - end, text: after.slice(start, after.length - end) };
+}
+
+export function wikiLinks(raw) {
+  return [...raw.matchAll(/\[\[([^\]|#\n]+)(?:[^\]\n]*)\]\]/g)].map(m => m[1].trim());
+}
+export const fileStem = p => p.split('/').at(-1).replace(/\.md$/i, '');
+export const tags = raw => new Set([...raw.matchAll(/(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)].map(match => match[1].toLowerCase()));
