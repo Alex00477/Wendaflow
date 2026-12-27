@@ -1,5 +1,5 @@
 import { fileStem, tags, wikiLinks } from './markdown.mjs';
-import { editFile, editors } from './notes.mjs';
+import { editors } from './notes.mjs';
 import { tree } from './graph.mjs';
 
 function terms(text) {
@@ -29,7 +29,9 @@ function allTags(app, file, raw) {
 
 // Read-only query. Listing a board never opens a view or schedules a path save.
 export async function related(hub, file) {
-  const app = hub.app, raw = editors(app, file)[0]?.editor.getValue() ?? await hub.vault.read(file);
+  const app = hub.app, disk = await hub.vault.read(file);
+  hub.notes.observeDisk(file, disk);
+  const raw = editors(app, file)[0]?.editor.getValue() ?? disk;
   const source = hub.notes.entries.get(file.path);
   const title = source?.title || file.basename;
   const names = terms(title), words = terms(title + ' ' + (source?.body ?? raw));
@@ -74,11 +76,11 @@ export async function insertLink(hub, source, row) {
   const targetName = hub.app.metadataCache.fileToLinktext(target.file, source.path, true);
   const link = '[[' + targetName + ']]';
   let inserted = false;
-  await editFile(hub.app, source, raw => {
+  await hub.notes.writer.run(() => hub.notes.edit(source, raw => {
     if (links(hub.app, source, raw).has(target.path) || wikiLinks(raw).includes(targetName)) return raw;
     inserted = true;
     const nl = raw.includes('\r\n') ? '\r\n' : '\n';
     return raw + (raw.endsWith(nl) ? nl : nl + nl) + link + nl;
-  });
+  }));
   return inserted;
 }

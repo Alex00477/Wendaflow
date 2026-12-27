@@ -174,11 +174,14 @@ export default class Wendaflow extends Plugin {
       else if (file.extension !== 'md') refreshAssets();
     }));
     this.registerEvent(metadataCache.on('changed', (file, raw, cache) => {
-      if (cache.frontmatter?.['wf-id'] || this.notes.entries.has(file.path)) void this.notes.refresh(file);
+      if (cache.frontmatter?.['wf-id'] || this.notes.entries.has(file.path)) {
+        this.notes.observeDisk(file, raw);
+        void this.notes.refresh(file);
+      }
     }));
     this.registerEvent(metadataCache.on('resolved', () => { if (!this.stopped && !this.resolved) { this.resolved = true; this.indexed = this.notes.index(); } }));
     this.registerEvent(workspace.on('editor-change', (editor, info) => {
-      if (info.file?.extension === 'md' && this.notes.entries.has(info.file.path)) this.notes.put(info.file, editor.getValue());
+      if (info.file?.extension === 'md' && this.notes.entries.has(info.file.path)) this.notes.put(info.file, editor.getValue(), false);
     }));
     this.registerEvent(workspace.on('active-leaf-change', leaf => {
       if (leaf?.view instanceof WendaflowView && leaf.view.file) this.remember(leaf.view.file);

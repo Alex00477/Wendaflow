@@ -94,10 +94,23 @@ if (liveDir) {
   assert.equal(saved.split('## 回答').length, 2);
   assert.ok(saved.includes(marker) && saved.includes('保存前的新编辑') && saved.includes('[[保留链接]] ![[附件.png]]'));
   assert.equal(calls.length, 4);
+  // Present a conflicting external version to the actual host editor. Do not
+  // modify the on-disk test note or let the plugin overwrite the editor.
+  const beforeConflict = ed.getValue();
+  const read = app.vault.read;
+  app.vault.read = async function(f, ...args) {
+    const raw = await read.call(this, f, ...args);
+    return f === file ? raw + '\n外部新版本' : raw;
+  };
+  try { await assert.rejects(board.setState(target.id, '已理解'), /磁盘和编辑器/); }
+  finally { app.vault.read = read; }
+  assert.equal(ed.getValue(), beforeConflict);
+  assert.equal(await app.vault.read(file), saved);
+  assert.equal(calls.length, 4);
   service.rpc.call = call;
   pane.detach();
   step('three real turns verified, saved once in editor after simulated failure with no resend');
-  result.recovery = { reads: calls.length, newRequests: 0, nativeEdit: true, once: true, distinctThreads: 3 };
+  result.recovery = { reads: calls.length, newRequests: 0, nativeEdit: true, once: true, distinctThreads: 3, simulatedConflictBlocked: true };
 }
 await board.flush();
 first.kill();

@@ -6,6 +6,24 @@ export const stateFromWeb = value => ({ understood: STATES[1], later: STATES[2] 
 const header = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)(^---[ \t]*\r?$|^\.\.\.[ \t]*\r?$)\n?/m;
 const scalar = /^(["']?)(wf-id|理解程度|title)\1\s*:[ \t]*(.*)$/;
 
+// Split comments only outside YAML quotes. A # in a quoted title belongs
+// to the value. Keep indentation and comments byte-for-byte where possible.
+function scalarParts(raw) {
+  const value = raw.trimStart(), quote = value[0];
+  if (quote === '"' || quote === "'") {
+    for (let i = 1; i < value.length; i++) {
+      if (quote === '"' && value[i] === '\\') { i++; continue; }
+      if (value[i] !== quote) continue;
+      if (quote === "'" && value[i + 1] === "'") { i++; continue; }
+      const tail = value.slice(i + 1);
+      return { value: value.slice(1, i), comment: tail, unsafe: !/^\s*(?:#.*)?$/.test(tail) };
+    }
+    return { value: '', comment: '', unsafe: true };
+  }
+  const comment = raw.match(/\s+#.*$/)?.[0] || '';
+  return { value: raw.slice(0, raw.length - comment.length).trim(), comment, unsafe: false };
+}
+
 export function noteInfo(raw, fallback = '') {
   const front = header.exec(raw);
   const hasHeader = front?.index === 0;
@@ -17,8 +35,7 @@ export function noteInfo(raw, fallback = '') {
     if (!match) continue;
     const key = match[2];
     if (Object.hasOwn(values, key)) duplicate.add(key);
-    const value = match[3].replace(/\s+#.*$/, '').trim();
-    values[key] = value.replace(/^(['"])(.*)\1$/, '$2');
+    values[key] = scalarParts(match[3]).value;
   }
   const id = values['wf-id'];
   return { id: isId(id) && !duplicate.has('wf-id') ? id : null, body, front: hasHeader ? front[0] : '',
@@ -35,16 +52,16 @@ export function setProperty(raw, key, value) {
     if (/^\uFEFF?---/.test(raw)) throw Error('属性区未闭合，请先修复笔记。');
     return ['---', key + ': ' + value, '---', raw].join(nl);
   }
-  const lines = front.split(nl);
-  const index = lines.findIndex(line => line.match(scalar)?.[2] === key);
-  if (index < 0) lines.splice(1, 0, key + ': ' + value);
+  const lines = front.split(/(?<=\n)/).map(s => s.match(/^(.*?)(\r?\n)?$/)).map(m => ({ text: m[1], ending: m[2] || '' }));
+  const index = lines.findIndex(line => line.text.match(scalar)?.[2] === key);
+  if (index < 0) lines.splice(1, 0, { text: key + ': ' + value, ending: nl });
   else {
-    const line = lines[index], before = line.slice(0, line.indexOf(':') + 1), old = line.slice(before.length);
-    if (/^\s*[>|[{&*!]/.test(old) || /^\s+\S/.test(lines[index + 1] || '')) throw Error('属性不是单行值，请在原生编辑器修改。');
-    const comment = old.match(/\s+#.*$/)?.[0] || '';
-    lines[index] = before + ' ' + value + comment;
+    const line = lines[index].text, before = line.slice(0, line.indexOf(':') + 1), old = line.slice(before.length);
+    const { comment, unsafe } = scalarParts(old);
+    if (unsafe || /^\s*[>|[{&*!]/.test(old) || /^\s+\S/.test(lines[index + 1]?.text || '')) throw Error('属性不是单行值，请在原生编辑器修改。');
+    lines[index].text = before + ' ' + value + comment;
   }
-  return lines.join(nl) + body;
+  return lines.map(line => line.text + line.ending).join('') + body;
 }
 
 export function makeNote(id, type, title, content = '', state = STATES[0]) {

@@ -96,6 +96,15 @@ test('A05 checkpoints are copied values and never inferred from text', () => {
   assert.throws(() => frozenPoint({ head: { threadId: 'invalid' } }));
 });
 
+test('A08 preserve quoted # signs, unrelated fields, comments and mixed line endings', () => {
+  const raw = '---\r\nwf-id: ' + uid() + '\ntitle: "one # two" # keep\r\n理解程度: "未知 # 内容"   # note\nextra: [1, 2]\r\n---\n# Title';
+  assert.equal(noteInfo(raw).title, 'one # two');
+  assert.equal(noteInfo(raw).state, '未知 # 内容');
+  assert.equal(setProperty(raw, '理解程度', STATES[1]), raw.replace('"未知 # 内容"', STATES[1]));
+  assert.throws(() => setProperty(raw.replace('"未知 # 内容"', '"unfinished'), '理解程度', STATES[1]), /单行值/);
+  assert.throws(() => setProperty(raw.replace('extra:', '理解程度:'), '理解程度', STATES[1]), /多次/);
+});
+
 test('A07 append once using request identity, preserve edits, unknown properties, links and attachment refs', () => {
   const id = uid();
   const raw = makeNote(id, 'conversation', '变量', '[[A]] 和 ![[x.png]]').replace('理解程度: 尚未理解', 'aliases: [a, b]\n理解程度: 不确定 # 本地\nother: unknown').replaceAll('\n', '\r\n');

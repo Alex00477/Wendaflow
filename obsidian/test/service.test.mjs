@@ -116,6 +116,42 @@ test('A07 generating while editing and moving, failed save retried without anoth
   assert.equal(calls.filter(c => c.method === 'turn/start').length, 1);
 });
 
+test('A07 a divergent disk copy blocks editor writes and a resolved retry only persists once', async t => {
+  const { questions, board, vault, notes, leaves, wait, send, calls } = await setup(t);
+  const node = await board.create({ content: '[[保留]] ![[图.png]]' });
+  const file = vault.getFileByPath(node.path);
+  const request = send(node, 'test question');
+  const turn = await wait('test question');
+  let live = file.raw + 'local edit', writes = 0;
+  const view = { file, getMode: () => 'source', get data() { return live; },
+    editor: { getValue: () => live, offsetToPos: pos => pos,
+      replaceRange(text, from, to) { live = live.slice(0, from) + text + live.slice(to); } },
+    save() { writes++; file.raw = live; } };
+  leaves.push({ view });
+  notes.put(file, live, false);
+  const external = file.raw + 'external edit';
+  file.raw = external;
+  turn.finish('completed answer');
+  await assert.rejects(request, /未保存/);
+  assert.equal(file.raw, external); assert.equal(writes, 0);
+  assert.equal(questions.info(board, node).phase, 'pending');
+  assert.equal(questions.info(board, node).canSend, false);
+  assert.doesNotMatch(live, /completed answer/);
+  await assert.rejects(questions.persist(board, node), /未保存/);
+  assert.equal(file.raw, external); assert.equal(writes, 0);
+  // The user resolves the conflict, then continues typing before the next autosave.
+  live = file.raw = external + '\nlocal edit';
+  notes.rememberDisk(file, file.raw);
+  live += '\nnew unsaved edit'; notes.put(file, live, false);
+  await Promise.all([questions.persist(board, node), questions.persist(board, node)]);
+  await questions.persist(board, node);
+  assert.equal(writes, 1);
+  assert.ok(file.raw.startsWith(external + '\nlocal edit\nnew unsaved edit'));
+  assert.equal(file.raw.match(/completed answer/g).length, 1);
+  assert.equal(questions.info(board, node).phase, 'saved');
+  assert.equal(calls.filter(c => c.method === 'turn/start').length, 1);
+});
+
 test('A07 deleted notes are not recreated, partial journal recovery remains independent of the CLI', async t => {
   const { questions, board, vault, notes, wait, send } = await setup(t);
   const n = await board.create({}); const request = send(n, 'delete'); const run = await wait('delete');

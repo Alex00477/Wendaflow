@@ -1,6 +1,6 @@
 import { noteInfo, setProperty, textEdit } from './markdown.mjs';
 import { dirname, inDir, safeName, uid, vaultPath } from './document.mjs';
-import { Observable, Serial } from './local.mjs';
+import { digest, Observable, Serial } from './local.mjs';
 
 export async function ensureFolder(vault, path) {
   if (!path) return;
@@ -15,9 +15,10 @@ export async function ensureFolder(vault, path) {
   }
 }
 
-export function freePath(vault, folder, title, extension = '') {
+export function freePath(vault, folder, title, extension = '', reserved = []) {
   const name = safeName(title);
   const paths = new Set(vault.getAllLoadedFiles().map(f => f.path.toLowerCase()));
+  for (const p of reserved) paths.add(p.toLowerCase());
   for (let i = 1; i < 100000; i++) {
     const test = inDir(folder, name + (i > 1 ? ' ' + i : '') + extension);
     if (!paths.has(test.toLowerCase())) return vaultPath(test);
@@ -31,7 +32,7 @@ export function editors(app, file) {
 }
 const normalized = raw => raw.replace(/\r\n/g, '\n');
 
-export async function editFile(app, file, transform) {
+async function editFile(app, file, transform, baseline) {
   const vault = app.vault;
   if (!file || vault.getFileByPath(file.path) !== file) throw Error('目标已移动或删除，没有创建替代文件。');
   const views = editors(app, file);
@@ -40,8 +41,17 @@ export async function editFile(app, file, transform) {
     return transform(raw);
   });
   const view = views.find(v => v === app.workspace.activeLeaf?.view) || views[0];
+  // MarkdownView.data follows live edits before the debounced disk write.
+  // Only a confirmed disk version or the current document is a safe base.
+  const disk = normalized(await vault.read(file));
+  if (view.file !== file || !editors(app, file).includes(view) || vault.getFileByPath(file.path) !== file) {
+    throw Error('编辑目标已变化，请检查后重试。');
+  }
   const current = view.editor.getValue();
-  if (views.some(v => v.editor.getValue() !== current)) throw Error('同一笔记的编辑窗格内容不一致，请先核对。');
+  if (editors(app, file).some(v => v.editor.getValue() !== current)) throw Error('同一笔记的编辑窗格内容不一致，请先核对。');
+  if (disk !== normalized(current) && digest(disk) !== baseline) {
+    throw Error('磁盘和编辑器都有新修改，请先核对笔记再重试。');
+  }
   const next = transform(current);
   if (next !== current) {
     const delta = textEdit(current, next);
@@ -75,6 +85,7 @@ export class Notes extends Observable {
   entries = new Map();
   ids = new Map();
   tickets = new Map();
+  diskVersions = new WeakMap();
   writer = new Serial();
   constructor(app) { super(); this.app = app; this.vault = app.vault; }
   forget(path) {
@@ -87,8 +98,21 @@ export class Notes extends Observable {
     if (!paths?.size) this.ids.delete(prev.id);
     this.changed();
   }
-  put(file, raw) {
+  rememberDisk(file, raw) {
+    this.diskVersions.set(file, digest(normalized(raw)));
+  }
+  observeDisk(file, raw) {
+    const panes = editors(this.app, file);
+    if (panes.length && panes.every(v => normalized(v.editor.getValue()) === normalized(raw))) this.rememberDisk(file, raw);
+  }
+  async edit(file, transform) {
+    const saved = await editFile(this.app, file, transform, this.diskVersions.get(file));
+    this.rememberDisk(file, saved);
+    return saved;
+  }
+  put(file, raw, persisted = true) {
     const prev = this.entries.get(file.path);
+    if (persisted) this.rememberDisk(file, raw);
     if (prev?.file === file && prev.raw === raw) return prev;
     const info = noteInfo(raw, file.basename);
     if (prev && prev.id !== info.id) this.forget(file.path);
@@ -107,8 +131,10 @@ export class Notes extends Observable {
     this.tickets.set(path, ticket);
     try {
       const view = editors(this.app, file)[0];
+      if (view && !this.diskVersions.has(file)) this.observeDisk(file, await this.vault.read(file));
+      if (view && view.file !== file) return;
       const raw = view ? view.editor.getValue() : await (force ? this.vault.read(file) : this.vault.cachedRead(file));
-      if (this.tickets.get(path) === ticket && this.vault.getFileByPath(path) === file) this.put(file, raw);
+      if (this.tickets.get(path) === ticket && this.vault.getFileByPath(path) === file) this.put(file, raw, !view);
     } catch {
       if (this.tickets.get(path) === ticket) this.forget(path);
     } finally { if (this.tickets.get(path) === ticket) this.tickets.delete(path); }
@@ -145,7 +171,7 @@ export class Notes extends Observable {
   mutate(node, fn) {
     return this.writer.run(async () => {
       const { file } = await this.require(node);
-      const raw = await editFile(this.app, file, current => {
+      const raw = await this.edit(file, current => {
         if (noteInfo(current).id !== node.noteId || this.lookup(node).issue) throw Error('标识已变化，未写入。');
         return fn(current);
       });
@@ -166,7 +192,7 @@ export class Notes extends Observable {
       const file = matches.find(e => e.path === path)?.file;
       if (matches.length < 2 || !file) throw Error('冲突情况已变化，请重新核对。');
       const replacement = uid();
-      const updated = await editFile(this.app, file, raw => {
+      const updated = await this.edit(file, raw => {
         if (noteInfo(raw).id !== node.noteId) throw Error('副本标识已改变。');
         return setProperty(raw, 'wf-id', replacement);
       });
@@ -179,7 +205,7 @@ export class Notes extends Observable {
       if (found.matches.length) throw Error('原文件已出现，请重新检查。');
       const file = this.vault.getFileByPath(vaultPath(path));
       if (file?.extension !== 'md') throw Error('请选择库内 Markdown 笔记。');
-      const updated = await editFile(this.app, file, raw => {
+      const updated = await this.edit(file, raw => {
         const info = noteInfo(raw);
         if (info.id || /wf-id\s*['"]?\s*:/.test(info.front)) throw Error('这篇笔记已有标识，未覆盖。');
         return setProperty(raw, 'wf-id', node.noteId);
@@ -196,6 +222,9 @@ export class Notes extends Observable {
       await leaf.openFile(file, { active: true });
     }
     await ws.revealLeaf(leaf);
+    if (leaf.view.file === file && leaf.view.getMode?.() === 'preview') {
+      await leaf.view.setState({ ...leaf.view.getState(), mode: 'source' }, { history: false });
+    }
     ws.setActiveLeaf(leaf, { focus: true });
     return leaf;
   }
