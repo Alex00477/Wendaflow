@@ -6,7 +6,7 @@ import { Journal } from '../src/local.mjs';
 import { uid, decode } from '../src/document.mjs';
 import { insertLink, related } from '../src/related.mjs';
 import { deleteConfirmed, planDeletion, retryBatch } from '../src/deletion.mjs';
-import { readPackage, previewImport, importConfirmed } from '../src/import.mjs';
+import { readPackage, previewImport, previewImports, importConfirmed } from '../src/import.mjs';
 import { storedZip } from '../../src/canvas/zip.mjs';
 
 const point = { threadId: 'thread', turnId: 'A' };
@@ -185,6 +185,25 @@ test('A14 web ZIP import, historical content, missing records, static relations,
   assert.equal(vault.writes.length, writes); assert.equal(JSON.stringify(input.payload), source);
   bytes[45] ^= 1;
   assert.throws(() => readPackage(bytes, 'pack.zip'), /校验/);
+});
+
+test('A14 a web ZIP with colliding canvas names and duplicate entries reserves each directory once', async t => {
+  const { hub, vault } = await lab(t);
+  const a = fixture(), b = fixture();
+  a.canvas.id = 'first'; b.canvas.id = 'second';
+  b.nodes[0].title = '独立副本';
+  const bytes = new Uint8Array(await storedZip([a, b, a].map((payload, i) => ({ name: i + '.wdf', data: JSON.stringify(payload) }))).arrayBuffer());
+  const inputs = readPackage(bytes, 'web.zip');
+  const count = vault.writes.length, preview = await previewImports(hub, inputs);
+  assert.equal(vault.writes.length, count); assert.equal(preview.length, 2);
+  assert.notEqual(preview[0].manifest.folder, preview[1].manifest.folder);
+  assert.match(preview[0].conflicts.join(' '), /只导入一次/);
+  assert.match(preview[1].conflicts.join(' '), /同名目录/);
+  for (const plan of preview) await importConfirmed(hub, plan);
+  assert.equal(vault.getMarkdownFiles().length, 8);
+  const writes = vault.writes.length;
+  for (const plan of await previewImports(hub, inputs)) await importConfirmed(hub, plan);
+  assert.equal(vault.writes.length, writes);
 });
 
 test('A14 interrupted imports reuse stable mapping and never overwrite an unexpected file', async t => {

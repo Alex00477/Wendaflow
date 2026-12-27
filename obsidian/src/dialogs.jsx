@@ -5,7 +5,7 @@ import { CanvasPreview } from '../../src/components/CanvasPreview.jsx';
 import { BrandMark } from '../../src/components/BrandMark.jsx';
 import { vaultPath } from './document.mjs';
 import { planDeletion, deleteConfirmed, retryBatch } from './deletion.mjs';
-import { readPackage, previewImport, importConfirmed } from './import.mjs';
+import { readPackage, previewImports, importConfirmed } from './import.mjs';
 import { insertLink, related } from './related.mjs';
 import { pendingText } from './questions.mjs';
 
@@ -145,8 +145,7 @@ export async function importDialog(plugin) {
   if (!source) return;
   if (source.size > 129 * 1024 * 1024) throw Error('文件过大，请分批导出。');
   const inputs = readPackage(new Uint8Array(await source.arrayBuffer()), source.name);
-  const plans = [];
-  for (const input of inputs) plans.push(await previewImport(plugin.hub, input));
+  const plans = await previewImports(plugin.hub, inputs);
   const accept = await dialog(plugin, '确认导入范围', close => <form onSubmit={e => { e.preventDefault(); close(true); }}>
     {plans.map((p, i) => <div className="wendaflow-row" key={i}>
       <strong>{p.board.name}</strong><small>{p.manifest.folder}</small>

@@ -93,14 +93,31 @@ function modelOf(node, warnings, name) {
     draft: answered ? '' : text(node.prompt), imported: true };
 }
 
-export async function previewImport(hub, { payload, label }) {
+// Multiple WDF entries in a single web export can have the same display
+// name. Reserve all destinations before presenting a single confirmation.
+export async function previewImports(hub, inputs) {
+  const plans = new Map(), reserved = new Set();
+  for (const input of inputs) {
+    const plan = await previewImport(hub, input, reserved);
+    const prior = plans.get(plan.manifest.key);
+    if (prior) {
+      prior.conflicts.push('导出包中有相同的画布副本，将只导入一次。');
+      continue;
+    }
+    reserved.add(plan.manifest.folder);
+    plans.set(plan.manifest.key, plan);
+  }
+  return [...plans.values()];
+}
+
+export async function previewImport(hub, { payload, label }, reserved = []) {
   const copy = payload.format === 'wendaflow-obsidian' ? decode(JSON.stringify(payload)) : null;
   const name = safeName(payload.canvas?.name || copy?.name || label, '导入画布');
   const key = digest(JSON.stringify([payload.canvas?.id || copy?.id || name, payload.nodes, payload.collapsedIds || []]));
   const saved = hub.journal.state.imports[key];
   const root = vaultPath(hub.settings.folder);
   const preferred = inDir(root, name + ' · 导入');
-  const folder = saved?.folder || freePath(hub.vault, root, name + ' · 导入');
+  const folder = saved?.folder || freePath(hub.vault, root, name + ' · 导入', '', reserved);
   const board = newCanvas(name, saved?.id || uid());
   const viewport = payload.viewport;
   if (viewport && [viewport.x, viewport.y, viewport.zoom].every(Number.isFinite) && viewport.zoom > 0) {
@@ -142,6 +159,8 @@ export async function previewImport(hub, { payload, label }) {
       if (type === 'conversation') {
         const old = hub.journal.get(copy.id, n.id);
         const record = old && old.noteId === n.noteId ? { base: old.base, head: old.head, phase: old.head ? 'saved' : 'legacy' } : { phase: 'legacy' };
+        if (record.head) native++;
+        else warnings.push(title + ' 缺少已完成的原生轮次，只能阅读和编辑。');
         cards.push({ key: cardKey(board.id, target.id), value: { ...record, noteId: ref.noteId } });
       }
       continue;
