@@ -46,6 +46,18 @@ export async function editFile(app, file, transform) {
   if (next !== current) {
     const delta = textEdit(current, next);
     view.editor.replaceRange(delta.text, view.editor.offsetToPos(delta.start), view.editor.offsetToPos(delta.end), 'wendaflow');
+    // Live Preview protects the property widget from CodeMirror edits. If the
+    // exact property patch was refused, flush edits and CAS against BOTH the
+    // current editor and disk before changing just this scalar on disk.
+    if (view.editor.getValue() === current && delta.start <= noteInfo(current).front.length) {
+      await view.save();
+      return vault.process(file, raw => {
+        if (vault.getFileByPath(file.path) !== file || view.file !== file || normalized(raw) !== normalized(current) ||
+            editors(app, file).some(v => v.editor.getValue() !== current)) throw Error('属性正在编辑，请检查笔记后重试。');
+        return transform(raw);
+      });
+    }
+    if (normalized(view.editor.getValue()) !== normalized(next)) throw Error('编辑器尚未接受修改，请检查后重试。');
   }
   if (view.file !== file || vault.getFileByPath(file.path) !== file) throw Error('编辑目标已变化，请检查后重试。');
   await view.save();

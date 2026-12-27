@@ -124,7 +124,7 @@ export function measuredLayout(nodes, measurements) {
     const measured = measurements.get(n.id);
     if (n.height || !measured || Math.abs((n.measured || 0) - measured) < 1) return n;
     changed = true;
-    return { ...n, measured, y: n.pinned ? n.y : middle(n) - measured / 2 };
+    return { ...n, measured, y: n.pinned || !n.parentId ? n.y : middle(n) - measured / 2 };
   });
   if (!changed) return nodes;
   const occupied = [], placed = new Map();

@@ -16,9 +16,10 @@ const bundle = await build({
   entryPoints: ['src/main.jsx'],
   outfile: 'main.js',
   bundle: true, format: 'cjs', platform: 'node', target: 'es2022',
-  mainFields: ['module', 'main'], external: ['obsidian', 'electron'],
+  mainFields: ['module', 'main'], external: ['obsidian', 'electron', '@electron/remote'],
   define: { 'process.env.NODE_ENV': '"production"' },
   minify: true, legalComments: 'eof', write: false,
+  footer: { js: 'module.exports = module.exports.default;' },
   banner: { js: '/* Wendaflow for Obsidian · AGPL-3.0-only */' },
 });
 if (bundle.outputFiles.length !== 1) throw new Error('Unexpected runtime dependency');

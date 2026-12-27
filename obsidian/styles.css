@@ -1,0 +1,151 @@
+/* All overrides live under plugin-owned containers, including popout windows. */
+.workspace-leaf-content .view-content.wendaflow-host { padding: 0; overflow: hidden; }
+.wendaflow-host, .wendaflow-panel, .wendaflow-settings {
+  --wf-paper: var(--background-primary);
+  --wf-ink: var(--text-normal);
+  --wf-dim: var(--text-muted);
+  --wf-line: var(--background-modifier-border);
+  --wf-accent: var(--interactive-accent);
+  --wf-tint: color-mix(in srgb, var(--wf-accent) 10%, var(--wf-paper));
+  --wf-shadow: 0 2px 4px #1111, 0 6px 22px #1110000a;
+  --wendaflow-edge-width: 7px;
+  color: var(--wf-ink); font-family: var(--font-interface);
+}
+.wendaflow-shell { display: flex; flex-direction: column; width: 100%; height: 100%; position: relative; container-type: inline-size; }
+.wendaflow-loader { padding: 32px; }
+.wendaflow-bar, .wendaflow-dock, .wendaflow-inline, .wendaflow-actions, .wendaflow-zoom, .wendaflow-figure-bar,
+.wendaflow-card-head, .wendaflow-library-head, .wendaflow-tabs, .wendaflow-alert { display: flex; align-items: center; gap: 7px; }
+.wendaflow-grow { flex: 1; }
+.wendaflow-bar { flex: none; min-height: 48px; padding: 6px 12px; gap: 3px; border-bottom: 1px solid var(--wf-line); background: var(--wf-paper); }
+.wendaflow-shell button:not(.mod-cta), .wendaflow-settings .wendaflow-tabs button, .wendaflow-panel .wendaflow-line {
+  background: transparent; box-shadow: none; color: var(--wf-ink); padding: 5px 8px; min-height: 26px;
+}
+.wendaflow-shell button:not(.mod-cta):hover, .wendaflow-panel .wendaflow-line:hover, .wendaflow-tabs button:hover { background: var(--background-modifier-hover); }
+.wendaflow-shell button:focus-visible, .wendaflow-panel button:focus-visible, .wendaflow-tabs button:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: 2px; }
+.wendaflow-shell button:disabled { opacity: .45; cursor: default; }
+.wendaflow-shell button { gap: 5px; white-space: nowrap; font-size: var(--font-ui-small); }
+.wendaflow-shell .app-icon { flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.wendaflow-library-button { min-width: 0; max-width: 52%; gap: 9px !important; }
+.wendaflow-library-button strong, .wendaflow-card-head strong, .wendaflow-library-item :is(strong,small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wendaflow-library-button strong { font-size: var(--font-ui-medium); }
+.wendaflow-shell .brand-mark, .wendaflow-library-head .brand-mark { flex: none; display: grid; width: var(--bm); height: var(--bm); border-radius: 7px; background: var(--wf-ink); color: var(--wf-paper); }
+.wendaflow-shell .brand-mark svg, .wendaflow-library-head .brand-mark svg { width: 100%; height: 100%; }
+.wendaflow-shell .brand-mark path, .wendaflow-library-head .brand-mark path { fill: none; stroke: currentColor; stroke-width: 2.2; }
+.wendaflow-shell .brand-mark circle, .wendaflow-library-head .brand-mark circle { fill: #ea761b; stroke: #ea761b; }
+.wendaflow-shell .wendaflow-service { color: var(--wf-dim) !important; font-size: 12px; }
+.wendaflow-service i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.wendaflow-service[data-state="ready"] i { background: #3fa47e; }
+.wendaflow-service[data-state="connecting"] i { background: #d59a24; }
+.wendaflow-stage {
+  flex: 1; position: relative; isolation: isolate; min-height: 0; outline: none; overflow: hidden;
+  background-color: color-mix(in srgb, var(--background-secondary) 74%, var(--wf-paper));
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--wf-dim) 24%, transparent) .86px, transparent 1.05px);
+  user-select: none; touch-action: none; cursor: grab; overscroll-behavior: none;
+}
+.wendaflow-stage:active { cursor: grabbing; }
+.wendaflow-world { position: absolute; inset: 0 auto auto 0; height: 0; width: 0; transform-origin: 0 0; }
+.wendaflow-edges { position: absolute; inset: 0 auto auto 0; pointer-events: none; overflow: visible; z-index: 1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.wendaflow-line-path { stroke-width: var(--wendaflow-edge-width); }
+.wendaflow-halo { stroke-width: calc(var(--wendaflow-edge-width) + 2px); stroke: transparent; }
+.wendaflow-edges :is([data-level="2"],[data-level="5"],[data-level="6"],[data-level="7"],[data-level="8"]) .wendaflow-halo,
+.wendaflow-edges g:not([data-level="0"],[data-level="1"],[data-level="3"],[data-level="4"]) .wendaflow-halo { stroke: #49311952; }
+.theme-dark .wendaflow-edges [data-level="0"] .wendaflow-halo { stroke: #eff1f3c4; stroke-width: calc(var(--wendaflow-edge-width) + 3px); }
+.wendaflow-edges g.is-active .wendaflow-halo { stroke: color-mix(in srgb, var(--wf-accent) 48%, var(--wf-paper)); stroke-width: calc(var(--wendaflow-edge-width) + 4px); }
+.wendaflow-card {
+  position: absolute; z-index: 2; display: flex; flex-direction: column; min-height: 126px;
+  border: 1px solid var(--wf-line); border-radius: 13px; box-shadow: var(--wf-shadow); background: var(--wf-paper);
+  color: var(--wf-ink); cursor: auto; font-size: var(--font-ui-medium); line-height: 1.56; box-sizing: border-box;
+}
+.wendaflow-card.is-selected { outline: 2px solid var(--wf-accent); outline-offset: 2px; z-index: 3; }
+.wendaflow-card.is-group { z-index: 0; background: color-mix(in srgb, var(--wf-accent) 4%, transparent); border: 2px dashed var(--wf-line); box-shadow: none; }
+.wendaflow-card.is-group .wendaflow-card-head { background: var(--wf-tint); border-radius: 11px 11px 0 0; }
+.wendaflow-card-head { cursor: grab; min-height: 46px; padding: 8px 12px 8px 10px; border-bottom: 1px solid var(--wf-line); flex: none; gap: 6px; }
+.wendaflow-card-head:active { cursor: grabbing; }
+.wendaflow-grip { color: var(--text-faint); font-size: 17px; }
+.wendaflow-card-head strong { flex: 1; font-size: 15px; }
+.wendaflow-card-head .wendaflow-state { flex: none; font-size: 11px; color: var(--wf-dim) !important; max-width: 45%; overflow: hidden; }
+.wendaflow-state span { width: 8px; height: 8px; border-radius: 50%; background: #a3a4aa; flex: none; }
+.wendaflow-state [data-state="0"] { background: #d95555; }
+.wendaflow-state [data-state="1"] { background: #2d9b6c; }
+.wendaflow-state [data-state="2"] { background: #fff; border: 1px solid #999; }
+.wendaflow-card .wendaflow-fold { padding: 3px !important; }
+.wendaflow-card .wendaflow-port {
+  position: absolute; right: -15px; top: calc(50% - 15px); height: 30px; width: 30px; min-height: 30px;
+  background: var(--wf-ink) !important; color: var(--wf-paper) !important; border: 2px solid var(--wf-paper); border-radius: 50%; font-size: 18px;
+  padding: 0 !important; opacity: 0; cursor: pointer;
+}
+.wendaflow-card:is(:hover,.is-selected,:focus-within) .wendaflow-port { opacity: 1; }
+.wendaflow-card .wendaflow-port:hover { background: var(--wf-accent) !important; color: var(--text-on-accent) !important; }
+.wendaflow-resize { cursor: nwse-resize; position: absolute; bottom: -1px; right: -1px; width: 18px; height: 18px; }
+.wendaflow-resize::after { content: ''; position: absolute; right: 6px; bottom: 6px; width: 8px; height: 8px; border-right: 2px solid var(--wf-line); border-bottom: 2px solid var(--wf-line); border-radius: 0 0 4px; }
+.wendaflow-content { overflow: auto; min-height: 0; padding: 14px 17px 16px; max-height: 560px; cursor: text; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; overscroll-behavior: contain; }
+.wendaflow-card.is-sized .wendaflow-content { flex: 1; max-height: none; }
+.wendaflow-content .markdown-rendered { font-family: var(--font-text); font-size: 15px; line-height: 1.62; }
+.wendaflow-content .markdown-rendered :is(h1,h2,h3,h4) { font-family: var(--font-interface); font-size: 1em; margin: 1em 0 .45em; }
+.wendaflow-content .markdown-rendered :is(p,ul,ol,blockquote,table,pre) { margin-block: .6em; }
+.wendaflow-content .markdown-rendered > :first-child, .wendaflow-content .markdown-rendered > :first-child > :first-child { margin-top: 0; }
+.wendaflow-content .markdown-rendered > :last-child, .wendaflow-content .markdown-rendered > :last-child > :last-child { margin-bottom: 0; }
+.wendaflow-content pre { padding: 11px; overflow: auto; max-height: 300px; border-radius: 6px; background: var(--code-background); font-family: var(--font-monospace); }
+.wendaflow-content :is(.internal-link, a) { cursor: pointer; }
+.wendaflow-shell .wendaflow-generation { margin-top: 10px; font-size: 13px; }
+.wendaflow-generation .wendaflow-inline { justify-content: space-between; color: var(--wf-dim); }
+.wendaflow-stream { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6; }
+.wendaflow-generation .wendaflow-ask { color: var(--wf-accent) !important; padding-left: 2px !important; }
+.wendaflow-figure { overflow: hidden; border-radius: 7px; border: 1px solid var(--wf-line); margin: 7px 0; cursor: auto; }
+.wendaflow-figure.is-standalone { display: flex; flex-direction: column; height: 100%; margin: 0; }
+.wendaflow-figure-bar { gap: 1px; background: var(--background-secondary); padding: 3px; flex-wrap: wrap; }
+.wendaflow-figure-bar button { font-size: 11px; padding: 2px 4px !important; }
+.wendaflow-figure-bar button[draggable] { cursor: grab; }
+.wendaflow-figure-scroll { max-height: 290px; overflow: auto; overscroll-behavior: contain; background: #fff; color-scheme: light; }
+.wendaflow-figure.is-standalone .wendaflow-figure-scroll { max-height: none; flex: 1; }
+.wendaflow-figure-scroll img { max-width: none !important; max-height: none !important; display: block; cursor: grab; object-fit: fill; margin: 0; }
+.wendaflow-marquee { position: absolute; pointer-events: none; z-index: 5; border: 1px solid var(--wf-accent); background: color-mix(in srgb, var(--wf-accent) 14%, transparent); }
+.wendaflow-dock { position: absolute; bottom: 16px; left: 16px; right: 16px; pointer-events: none; cursor: auto; }
+.wendaflow-dock > :not(span) { pointer-events: auto; box-shadow: var(--wf-shadow); }
+.wendaflow-dock > button:not(.mod-cta) { background: var(--wf-paper); }
+.wendaflow-zoom { border-radius: 9px; padding: 3px; gap: 1px; background: var(--wf-paper); border: 1px solid var(--wf-line); }
+.wendaflow-zoom button { font-variant-numeric: tabular-nums; min-width: 30px; }
+.wendaflow-count { font-size: 12px; color: var(--wf-dim); padding: 3px 6px; }
+.wendaflow-empty { position: absolute; width: min(86%, 430px); top: 47%; left: 50%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+.wendaflow-empty svg { width: 148px; stroke-width: 4; stroke: var(--wf-ink); fill: var(--wf-paper); }
+.wendaflow-empty h2 { font-size: 23px; margin: 12px 0; }
+.wendaflow-empty p { font-size: 14px; color: var(--wf-dim); margin: 12px 0 20px; }
+.wendaflow-empty button { pointer-events: auto; }
+.wendaflow-alert { padding: 8px 14px; color: var(--text-error); background: var(--background-primary); font-size: 13px; flex-wrap: wrap; }
+.wendaflow-warning { color: var(--text-error); font-size: var(--font-ui-small); margin-block: 8px; overflow-wrap: anywhere; }
+.wendaflow-muted, .wendaflow-hint, .wendaflow-panel small { display: block; color: var(--wf-dim); font-size: var(--font-ui-small); line-height: 1.6; }
+.wendaflow-muted { margin: 0; }
+.wendaflow-hint { margin-top: 10px; }
+.wendaflow-dialog { width: min(520px, 92vw); }
+.wendaflow-dialog.wendaflow-wide { width: min(740px, 94vw); }
+.wendaflow-panel { font-size: var(--font-ui-medium); overflow-wrap: anywhere; }
+.wendaflow-panel :is(form,label:not(.wendaflow-check),details,.wendaflow-row) { display: grid; gap: 9px; min-width: 0; }
+.wendaflow-panel :is(input:not([type=checkbox]),textarea,select) { width: 100%; min-width: 0; }
+.wendaflow-panel textarea { padding: 12px; resize: vertical; min-height: 105px; font-size: 15px; line-height: 1.55; }
+.wendaflow-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(114px, .35fr); gap: 10px; }
+.wendaflow-panel label { font-size: var(--font-ui-small); font-weight: var(--font-medium); }
+.wendaflow-panel .wendaflow-check { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.wendaflow-panel details { display: block; padding: 9px 0; border-block: 1px solid var(--wf-line); }
+.wendaflow-panel details input { margin-top: 8px; }
+.wendaflow-panel details summary { color: var(--wf-dim); cursor: pointer; font-size: var(--font-ui-small); }
+.wendaflow-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
+.wendaflow-panel pre { white-space: pre-wrap; max-height: 45vh; overflow: auto; background: var(--background-secondary); padding: 12px; border-radius: 8px; user-select: text; }
+.wendaflow-list { max-height: 32vh; overflow: auto; line-height: 1.7; padding: 12px; background: var(--background-secondary); border-radius: 6px; }
+.wendaflow-row { padding: 14px 0; border-bottom: 1px solid var(--wf-line); }
+.wendaflow-line { display: block; text-align: left; width: 100%; min-height: 32px; margin-block: 5px; overflow: hidden; text-overflow: ellipsis; }
+.wendaflow-library { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px,100%),1fr)); gap: 14px; }
+.wendaflow-library-item { display: grid; gap: 5px; min-width: 0; }
+.wendaflow-library-item button:first-child { display: grid; height: auto; min-width: 0; gap: 7px; padding: 12px; text-align: left; justify-content: stretch; border: 1px solid var(--wf-line); box-shadow: none; }
+.wendaflow-library-item svg { height: 92px; width: 100%; fill: var(--wf-paper); stroke: var(--wf-dim); }
+.wendaflow-library-item svg path { fill: none; }
+.wendaflow-library-item svg text { stroke: none; fill: var(--wf-ink); }
+.wendaflow-tabs { border-bottom: 1px solid var(--wf-line); margin-bottom: 10px; gap: 14px; }
+.wendaflow-tabs button.is-active { color: var(--wf-accent) !important; border-bottom: 2px solid var(--wf-accent); border-radius: 0; }
+@container (max-width: 540px) {
+  .wendaflow-count { display: none; }
+  .wendaflow-shell .wendaflow-service { font-size: 0; gap: 0; }
+  .wendaflow-bar { padding-inline: 6px; gap: 1px; }
+  .wendaflow-bar button:not(.mod-cta) { padding-inline: 5px; }
+  .wendaflow-dock { bottom: 8px; inset-inline: 8px; flex-wrap: wrap; }
+  .wendaflow-library-button .brand-mark { display: none; }
+}
