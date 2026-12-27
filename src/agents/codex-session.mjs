@@ -6,9 +6,8 @@ import path from 'node:path';
 
 // Only launch a local executable (or the npm package's JS entry point). Never
 // interpolate the model, workspace, or user text into a shell command.
-async function executable() {
+async function executable(configured = process.env.CODEX_CLI_PATH) {
   const windows = process.platform === 'win32';
-  const configured = process.env.CODEX_CLI_PATH;
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(path.isAbsolute);
   const files = configured && path.isAbsolute(configured) ? [configured] : dirs.flatMap(dir =>
     (configured ? [configured] : windows ? ['codex.exe', 'codex.cmd'] : ['codex']).map(name => path.join(dir, name)));
@@ -30,12 +29,14 @@ async function executable() {
 
 // Each call owns its app-server connection. State lives in Codex's native
 // rollouts, so neither process reuse nor the current canvas graph is required.
-export async function connectCodex(cwd, receive, signal) {
-  const [command,...args] = await executable();
+export async function connectCodex(cwd, receive, signal, launch = {}) {
+  const [command,...args] = await executable(launch.executable);
   signal?.throwIfAborted();
-  const child = spawn(command,[...args,'app-server','--listen','stdio://'],{
+  const child = spawn(command,[...args,'app-server','--listen','stdio://',...(launch.args || [])],{
     cwd, windowsHide:true, shell:false, stdio:['pipe','pipe','ignore'],
+    ...(args.length && process.versions.electron ? {env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}} : {}),
   });
+  launch.onSpawn?.(child);
   let seq = 0, closed = false;
   const pending = new Map();
   function send(packet) {
@@ -80,7 +81,8 @@ export async function connectCodex(cwd, receive, signal) {
   });
   signal?.addEventListener('abort',close,{once:true});
   try {
-    await call('initialize',{clientInfo:{name:'wendaflow',title:'Wendaflow',version:'1.0'}});
+    await call('initialize',{clientInfo:{name:launch.name || 'wendaflow',title:'Wendaflow',version:'1.0'},
+      ...(launch.experimental ? {capabilities:{experimentalApi:true}} : {})});
     send({method:'initialized'});
     return {call,close};
   } catch (error) {close();throw error;}
@@ -153,7 +155,7 @@ export async function runCodexTurn(request,hooks) {
   const input = turnInput(text,attachments);
   // Codex needs a cwd. Omitting it on resume would silently reattach the old
   // project after Clear. Never use the proxy's repo or the Action default here.
-  const scratch = path.join(tmpdir(),'wendaflow-native-empty-workspace');
+  const scratch = hooks.scratch || path.join(tmpdir(),'wendaflow-native-empty-workspace');
   if (!workspace.trim()) await mkdir(scratch,{recursive:true});
   const cwd = await realpath(workspace.trim() ? workspace : scratch).catch(() => '');
   if (!cwd || !(await stat(cwd)).isDirectory()) throw new Error('Workspace unavailable.');
@@ -161,10 +163,10 @@ export async function runCodexTurn(request,hooks) {
   return {...result,workspace:workspace.trim() ? cwd : ''};
 }
 
-async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connectCodex}) {
+async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connectCodex,policy,started,verified}) {
   const {model,effort} = request;
-  const options = {cwd,model,approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only',
-    ...(effort ? {config:{model_reasoning_effort:effort}} : {})};
+  const options = {...policy?.thread,cwd,model,approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only',
+    ...(effort || policy?.config ? {config:{...policy?.config,...(effort ? {model_reasoning_effort:effort} : {})}} : {})};
   let threadId,turnId,finish;
   const done = new Promise(resolve => {finish=resolve;});
   const messages = new Map(),changes = new Map();
@@ -174,7 +176,7 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
     if (id != null) {
       const command = method === 'item/commandExecution/requestApproval';
       const file = method === 'item/fileChange/requestApproval';
-      if (!threadId || p?.threadId !== threadId || (turnId && p.turnId !== turnId) || (!command && !file)) return reply(null);
+      if (!threadId || p?.threadId !== threadId || (policy && (!turnId || p.turnId !== turnId)) || (turnId && p.turnId !== turnId) || (!command && !file)) return reply(null);
       const detail = command ? p.command : changes.get(p.itemId);
       if (!detail || p.additionalPermissions || p.networkApprovalContext || p.grantRoot || (p.availableDecisions && !p.availableDecisions.includes('accept'))) {
         return reply({decision:'decline'});
@@ -213,8 +215,11 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
     if (effort && session.reasoningEffort != null && session.reasoningEffort !== effort) {
       throw new Error('Codex CLI did not confirm the reasoning effort. Refresh the model list.');
     }
-    const result = await rpc.call('turn/start',{threadId,model,cwd,input,...(effort ? {effort} : {})});
+    await verified?.(session);
+    signal.throwIfAborted();
+    const result = await rpc.call('turn/start',{...policy?.turn,threadId,model,cwd,input,...(effort ? {effort} : {})});
     turnId = result.turn.id;
+    await started?.({threadId,turnId});
     const turn = await done;
     signal.throwIfAborted();
     if (!turn || turn.id !== turnId || turn.status !== 'completed') throw new Error('Codex CLI turn failed or disconnected. Check CLI login, model availability and workspace access.');
