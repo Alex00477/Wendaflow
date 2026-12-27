@@ -1,13 +1,12 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Modal, Notice } from 'obsidian';
 import { CanvasPreview } from '../../src/components/CanvasPreview.jsx';
 import { BrandMark } from '../../src/components/BrandMark.jsx';
-import { frozenPoint, safeName, vaultPath } from './document.mjs';
+import { vaultPath } from './document.mjs';
 import { planDeletion, deleteConfirmed, retryBatch } from './deletion.mjs';
 import { readPackage, previewImport, importConfirmed } from './import.mjs';
 import { insertLink, related } from './related.mjs';
-import { effortFor, workspaceContainsVault, workspacePath } from './service.mjs';
 import { pendingText } from './questions.mjs';
 
 export const useStore = store => useSyncExternalStore(store.subscribe, store.snapshot);
@@ -98,12 +97,13 @@ export async function askDelete(plugin, board, ids = null) {
 const labels = { kept: '已保留', trashed: '已回收', failed: '失败', pending: '待处理', skipped: '已跳过' };
 export async function recovery(plugin, only) {
   const batches = Object.values(plugin.journal.state.batches).filter(b => !only || b.id === only).reverse();
-  const pending = Object.entries(plugin.journal.state.cards).filter(([, c]) => c.pending);
+  const pending = new Map(Object.entries(plugin.journal.state.cards).filter(([, c]) => c.pending).map(([key, c]) => [key, c.pending]));
+  for (const [key, answer] of plugin.questions.results) pending.set(key, answer);
   const id = await dialog(plugin, '恢复与删除记录', close => <>
-    {!batches.length && !pending.length && <p>没有待恢复的回答或删除记录。</p>}
-    {pending.map(([key, c]) => <details key={key}><summary>未保存回答 · {c.pending.question.slice(0, 28)}</summary>
-      <pre>{pendingText(c.pending)}</pre><button onClick={attempt(async () => {
-        await navigator.clipboard.writeText(pendingText(c.pending)); tell('已复制回答。');
+    {!batches.length && !pending.size && <p>没有待恢复的回答或删除记录。</p>}
+    {[...pending].map(([key, answer]) => <details key={key}><summary>未保存回答 · {answer.question.slice(0, 28)}</summary>
+      <pre>{pendingText(answer)}</pre><button onClick={attempt(async () => {
+        await navigator.clipboard.writeText(pendingText(answer)); tell('已复制回答。');
       })}>复制回答</button></details>)}
     {batches.map(b => <div className="wendaflow-row" key={b.id}>
       <strong>{b.name} · {new Date(b.created).toLocaleString()}</strong>

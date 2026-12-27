@@ -29,21 +29,54 @@ export async function workspacePath(value) {
 // values on a notice or in the journal. Keep only actionable diagnoses.
 export function diagnostic(error) {
   const message = String(error?.message || error);
+  if (/mcpServerStatus|config\/read|外部工具|自动指令/.test(message)) return '无法确认外部工具与自动指令已禁用，未发送问题。请检查 CLI 版本和目录配置。';
+  if (/modelNotFound/.test(message)) return '当前供应商不支持所选模型，请刷新目录并重新选择。';
+  if (/unauthorized/.test(message)) return '认证不可用，请检查本机 CLI 登录和供应商授权。';
+  if (/usageLimitExceeded|rateLimitExceeded/.test(message)) return '当前模型用量或频率已达上限，请稍后重试。';
+  if (/contextWindowExceeded/.test(message)) return '原生会话超出模型上下文上限，请改用兼容模型或另建独立根卡。';
   if (/unavailable|ENOENT|EACCES|启动/.test(message) && !/workspace/i.test(message)) return '无法启动 Codex CLI，请检查安装、可执行文件和权限。';
   if (/login|account\/read|登录/.test(message) && !message.includes('turn failed')) return 'Codex 尚未登录或认证不可用，请在 CLI 中检查登录。';
   if (/thread\/fork|fork point|checkpoint|thread\/read|原生轮次/.test(message)) return '原生轮次无法恢复。请重试、重新核对定位，或确认新建独立根卡。';
-  if (/目录|工作区|workspace unavailable/i.test(message)) return '工作区不可用，请更换目录或清空。';
   if (/model\/list|no visible models|模型目录/.test(message)) return '读取模型目录失败，请检查 CLI 与 CC Switch 配置。';
+  if (/目录|工作区|workspace unavailable/i.test(message)) return '工作区不可用，请更换目录或清空。';
   if (/effort|推理/.test(message)) return '当前模型不支持此推理强度，请刷新模型并重新选择。';
   if (/disconnected|timeout|断开/.test(message)) return '本机服务已断开或超时。不会自动重发，请先检查恢复状态。';
   if (/sandbox|permission|策略|隔离|工具/.test(message)) return 'CLI 未确认所需模型或只读隔离策略，已停止发送。请检查版本和权限。';
   return '请求失败。请检查 CLI 登录、模型可用性和本机工具权限后重试。';
 }
 
-const flags = ['apps', 'plugins', 'hooks', 'memories', 'multi_agent_v2', 'shell_snapshot', 'in_app_browser'];
+const flags = ['apps', 'plugins', 'hooks', 'memories', 'multi_agent', 'multi_agent_v2', 'shell_snapshot', 'in_app_browser',
+  'browser_use', 'computer_use', 'external_agent_memory_import', 'skill_mcp_dependency_install'];
 const args = [...flags.flatMap(key => ['-c', 'features.' + key + '=false']),
   '-c', 'features.skip_host_skill_discovery=true', '-c', 'project_doc_max_bytes=0', '-c', 'web_search="disabled"',
   '-c', 'mcp_servers={}', '-c', 'features.shell_tool=false'];
+
+// An empty config object is merged with the user's existing MCP table. Read
+// only the effective names, disable every entry for this particular thread,
+// then check its runtime status before sending any prompt or attachments.
+async function privateConfig(rpc, cwd, tools) {
+  const { config } = await rpc.call('config/read', { cwd, includeLayers: false, excludeOrigins: true }, 12000);
+  if (!config) throw Error('无法核对外部工具。');
+  const names = Object.keys(config.mcp_servers || {});
+  return { ...Object.fromEntries(flags.map(key => ['features.' + key, false])), 'features.shell_tool': tools,
+    'features.skip_host_skill_discovery': true, project_doc_max_bytes: 0, web_search: 'disabled',
+    mcp_servers: Object.fromEntries(names.map(name => [name, { enabled: false }])) };
+}
+
+async function checkTools(rpc, session) {
+  if (session.instructionSources?.length) throw Error('自动指令未禁用。');
+  let cursor = null;
+  const visited = new Set();
+  do {
+    if (visited.has(cursor)) throw Error('外部工具列表无效。');
+    visited.add(cursor);
+    const page = await rpc.call('mcpServerStatus/list', { threadId: session.thread.id, detail: 'toolsAndAuthOnly', cursor }, 12000);
+    if (!Array.isArray(page?.data) || page.data.some(server => server.runtimeStatus !== 'disabled' || Object.keys(server.tools || {}).length)) {
+      throw Error('外部工具未禁用。');
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+}
 
 // One private stdio transport per plugin. Each logical connection gets exactly
 // one new thread, and can never consume a sibling's approval or completion.
@@ -120,11 +153,16 @@ export class DesktopService extends Observable {
     this.controller?.abort(); this.rpc = null; this.models = [];
     return this.ensure();
   }
-  async readTurn(point) {
+  async inspectTurn(point) {
     const rpc = await this.ensure();
     const result = await rpc.call('thread/read', { threadId: point.threadId, includeTurns: true });
     const turn = result.thread?.turns?.find(t => t.id === point.turnId);
-    if (result.thread?.id !== point.threadId || !turn || turn.status !== 'completed') throw Error('原生轮次不可用。');
+    if (result.thread?.id !== point.threadId || !turn) throw Error('原生轮次不可用。');
+    return turn;
+  }
+  async readTurn(point) {
+    const turn = await this.inspectTurn(point);
+    if (turn.status !== 'completed') throw Error('原生轮次不可用。');
     return turn;
   }
   logicalConnection(rpc, receiver) {
@@ -157,8 +195,7 @@ export class DesktopService extends Observable {
     const tools = request.tools === true;
     const workspace = await workspacePath(request.workspace);
     const policy = {
-      config: { 'features.shell_tool': tools, 'features.apps': false, 'features.plugins': false, 'features.hooks': false,
-        project_doc_max_bytes: 0, web_search: 'disabled', mcp_servers: {} },
+      config: await privateConfig(rpc, workspace || this.scratch, tools),
       thread: { runtimeWorkspaceRoots: [workspace || this.scratch], ...(tools ? {} : { environments: [] }) },
       turn: { clientUserMessageId: request.id, ...(tools ? {} : { environments: [] }),
         approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'readOnly', networkAccess: false } },
@@ -173,6 +210,7 @@ export class DesktopService extends Observable {
         verified: async session => {
           if (session.sandbox?.networkAccess === true) throw Error('permission mismatch');
           if (request.base && session.thread.turns.at(-1)?.status !== 'completed') throw Error('Invalid session checkpoint');
+          await checkTools(rpc, session);
           await hooks.verified?.(session);
         },
         approve: info => tools ? hooks.approve(info) : Promise.resolve(false),

@@ -175,8 +175,8 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
   const {model,effort} = request;
   const options = {...policy?.thread,cwd,model,approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only',
     ...(effort || policy?.config ? {config:{...policy?.config,...(effort ? {model_reasoning_effort:effort} : {})}} : {})};
-  let threadId,turnId,finish;
-  const done = new Promise(resolve => {finish=resolve;});
+  let threadId,turnId,finish,starting=false,stopping=false,finished=false;
+  const done = new Promise(resolve => {finish=turn=>{finished=true;resolve(turn);};});
   const messages = new Map(),changes = new Map();
   const output = () => [...messages.values()].join('\n\n');
   function receive({method,id,params:p},reply) {
@@ -184,13 +184,13 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
     if (id != null) {
       const command = method === 'item/commandExecution/requestApproval';
       const file = method === 'item/fileChange/requestApproval';
-      if (!threadId || p?.threadId !== threadId || (policy && (!turnId || p.turnId !== turnId)) || (turnId && p.turnId !== turnId) || (!command && !file)) return reply(null);
+      if (finished || signal.aborted || !threadId || p?.threadId !== threadId || (policy && !turnId) || (turnId && p.turnId !== turnId) || (!command && !file)) return reply(null);
       const detail = command ? p.command : changes.get(p.itemId);
       if (!detail || p.additionalPermissions || p.networkApprovalContext || p.grantRoot || (p.availableDecisions && !p.availableDecisions.includes('accept'))) {
         return reply({decision:'decline'});
       }
       approve({kind:command?'command':'file',detail,cwd:p.cwd || cwd,reason:p.reason || ''}).then(
-        accepted => reply({decision:accepted === true ? 'accept' : 'decline'}),() => reply({decision:'decline'}));
+        accepted => reply({decision:accepted === true && !finished && !signal.aborted ? 'accept' : 'decline'}),() => reply({decision:'decline'}));
       return;
     }
     if (!threadId || p?.threadId !== threadId || (turnId && (p.turnId || p.turn?.id) !== turnId)) return;
@@ -208,6 +208,10 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
   }
   const rpc = await connect(cwd,receive);
   async function interrupt() {
+    // A shared stdio transport can outlive this request. If turn/start was
+    // already written, wait for its ID and interrupt that turn before closing.
+    if (stopping || (starting && !turnId)) return;
+    stopping=true;
     if (threadId && turnId) await rpc.call('turn/interrupt',{threadId,turnId},2500).catch(()=>{});
     rpc.close();
   }
@@ -225,13 +229,23 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
     }
     await verified?.(session);
     signal.throwIfAborted();
+    starting=true;
     const result = await rpc.call('turn/start',{...policy?.turn,threadId,model,cwd,input,...(effort ? {effort} : {})});
     turnId = result.turn.id;
+    starting=false;
+    if (signal.aborted) {await interrupt();signal.throwIfAborted();}
     await started?.({threadId,turnId});
     const turn = await done;
     signal.throwIfAborted();
-    if (!turn || turn.id !== turnId || turn.status !== 'completed') throw new Error('Codex CLI turn failed or disconnected. Check CLI login, model availability and workspace access.');
-    if (!output()) throw new Error('Codex CLI returned no text.');
-    return {type:'done',head:{threadId,turnId},text:output(),model:session.model,effort:effort ?? session.reasoningEffort};
+    if (!turn || turn.id !== turnId) throw new Error('Codex CLI disconnected before completion.');
+    if (turn.status !== 'completed') {
+      // Only surface known codes, never provider-supplied messages or details.
+      const error = turn.error?.codexErrorInfo;
+      const known = ['unauthorized','modelNotFound','sandboxError','rateLimitExceeded','usageLimitExceeded','contextWindowExceeded'];
+      throw new Error('Codex CLI turn failed. ' + (known.includes(error) ? error : 'Check login, model availability and workspace access.'));
+    }
+    const final = turn.items?.filter(item => item.type === 'agentMessage' && item.text).map(item => item.text).join('\n\n') || output();
+    if (!final) throw new Error('Codex CLI returned no text.');
+    return {type:'done',head:{threadId,turnId},text:final,model:session.model,effort:effort ?? session.reasoningEffort};
   } finally {signal.removeEventListener('abort',interrupt);rpc.close();}
 }

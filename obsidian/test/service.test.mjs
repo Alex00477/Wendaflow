@@ -20,6 +20,8 @@ function fakeAppServer(t) {
       async call(method, params) {
         calls.push({ method, params });
         if (method === 'account/read') return { account: { type: 'test' } };
+        if (method === 'config/read') return { config: { mcp_servers: { lab: { enabled: true, args: ['do-not-forward'] } } } };
+        if (method === 'mcpServerStatus/list') return { data: [{ runtimeStatus: 'disabled', tools: {} }] };
         if (method === 'model/list') return { data: catalog };
         if (method === 'thread/read') return { thread: history.get(params.threadId) };
         if (method === 'thread/start' || method === 'thread/fork') {
@@ -168,4 +170,61 @@ test('A12 single-flight health, disconnect then manual reconnect, unavailable CL
   await assert.rejects(missing.ensure()); assert.equal(missing.phase, 'offline'); missing.close();
   const n = await board.create({}); await board.setState(n.id, '已理解');
   assert.doesNotMatch(diagnostic(Error('login token raw-value')), /raw-value/);
+});
+
+
+test('A07 reported turn failure permits retry, a disconnected turn requires explicit recovery', async t => {
+  const { board, send, wait, questions, history, calls, disconnect } = await setup(t);
+  const node = await board.create({});
+  const failed = send(node, 'unsupported');
+  const first = await wait('unsupported');
+  first.deliver({ method: 'turn/completed', params: { ...first.info, turn: { id: first.info.turnId, status: 'failed',
+    error: { codexErrorInfo: 'modelNotFound', message: 'private value omitted' } } } });
+  await assert.rejects(failed, /不支持所选模型/);
+  assert.equal(questions.info(board, node).phase, 'failed');
+  assert.ok(questions.info(board, node).canSend);
+  assert.doesNotMatch(JSON.stringify(board.card(node.id)), /private value/);
+  const pending = send(node, 'drop connection');
+  const second = await wait('drop connection');
+  history.get(second.info.threadId).turns.push({ id: second.info.turnId, status: 'completed', items: [{ type: 'agentMessage', text: 'result' }] });
+  disconnect(); await assert.rejects(pending, /断开/);
+  assert.equal(questions.info(board, node).phase, 'interrupted');
+  assert.equal(questions.info(board, node).canSend, false);
+  await assert.rejects(questions.allowRetry(board, node), /已有完整结果/);
+  await questions.recover(board, node);
+  assert.equal(board.card(node.id).phase, 'saved');
+  assert.equal(calls.filter(c => c.method === 'turn/start').length, 2);
+});
+
+test('A07 unload interrupts a live request without granting an implicit resend', async t => {
+  const { board, send, wait, questions } = await setup(t);
+  const node = await board.create({});
+  const pending = send(node, 'unload'); await wait('unload');
+  questions.close(); await assert.rejects(pending);
+  const state = questions.info(board, node);
+  assert.equal(state.phase, 'interrupted'); assert.equal(state.canSend, false);
+  assert.ok(state.card.inflight.turnId); assert.equal(state.card.draft, 'unload');
+});
+
+
+test('A11 deny configured external tools before a prompt, even for an explicitly allowed local shell', async t => {
+  const { board, service, send, calls, questions } = await setup(t);
+  await service.ensure();
+  const call = service.rpc.call;
+  service.rpc.call = async (method, params) => {
+    if (method === 'mcpServerStatus/list') return params.cursor ? { data: [{ runtimeStatus: 'connected', tools: { read: {} } }] } :
+      { data: [{ runtimeStatus: 'disabled', tools: {} }], nextCursor: 'two' };
+    return call(method, params);
+  };
+  const node = await board.create({});
+  await assert.rejects(send(node, 'must not leave', { tools: true }), /外部工具/);
+  assert.equal(questions.info(board, node).phase, 'failed');
+  assert.equal(calls.filter(c => c.method === 'turn/start').length, 0);
+  const { params } = calls.find(c => c.method === 'thread/start');
+  assert.deepEqual(params.config.mcp_servers, { lab: { enabled: false } });
+  assert.equal(params.config['features.shell_tool'], true);
+  assert.equal(params.config['features.browser_use'], false);
+  assert.equal(params.config['features.computer_use'], false);
+  assert.equal(params.config.project_doc_max_bytes, 0);
+  assert.doesNotMatch(JSON.stringify(calls), /must not leave|do-not-forward/);
 });

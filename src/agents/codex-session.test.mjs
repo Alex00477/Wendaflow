@@ -158,3 +158,24 @@ test('retry forks before the previous prompt, continue uses the saved head and b
   assert.equal(archiveAnswer({status:'draft',prompt:null,content:''}).previousAnswers,undefined);
   assert.equal(archiveAnswer({content:'historical',previousAnswers:'old format'}).previousAnswers[0].content,'historical');
 });
+
+
+test('cancel while awaiting the turn ID interrupts the acknowledged turn before releasing a shared connection', async () => {
+  const controller = new AbortController(), events = [];
+  const hooks = { signal: controller.signal, emit() {}, approve: async () => false,
+    connect: async (cwd, deliver) => ({
+      async call(method, params) {
+        if (method === 'thread/start') return { thread: { id: 'private' }, cwd, model,
+          approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: { type: 'readOnly' } };
+        if (method === 'turn/start') {
+          controller.abort(); await Promise.resolve();
+          return { turn: { id: 'late' } };
+        }
+        events.push([method, params]);
+      }, close() { events.push(['close']); deliver({ method: 'disconnect' }); },
+    }),
+  };
+  await assert.rejects(runCodexTurn({ workspace, model, text: 'cancel' }, hooks), { name: 'AbortError' });
+  assert.deepEqual(events[0], ['turn/interrupt', { threadId: 'private', turnId: 'late' }]);
+  assert.equal(events.filter(([method]) => method === 'turn/interrupt').length, 1);
+});

@@ -65,13 +65,14 @@ export class Questions extends Observable {
       });
       generated = { id, noteId: node.noteId, question: text, answer: result.text, head: frozenPoint(result) };
     } catch (error) {
-      const interrupted = point?.threadId && !controller.signal.aborted && /disconnect|timeout|中断|恢复文件/i.test(String(error));
+      const interrupted = point?.threadId && (this.closed || (!controller.signal.aborted && /disconnect|timeout|中断|恢复文件/i.test(String(error))));
       const phase = interrupted ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'failed';
       const message = phase === 'cancelled' ? '已取消，草稿已保留。' : started ? diagnostic(error) : '发送前检查失败，请核对笔记和本机存储。';
       this.issues.set(key, message);
       if (started) await this.journal.set(board.id, node.id, { phase, message, draft: text });
       throw Error(message);
     } finally {
+      controller.abort(); // Close any unresolved one-time approval with the turn.
       if (generated) this.results.set(key, generated);
       this.active.delete(key); this.changed();
     }
@@ -113,8 +114,16 @@ export class Questions extends Observable {
     await this.persist(board, node);
   }
   async allowRetry(board, node) {
-    if (this.info(board, node).phase !== 'interrupted') throw Error('无需重试。');
-    await this.journal.set(board.id, node.id, { phase: 'retry', message: '' });
+    const { card, phase } = this.info(board, node);
+    if (phase !== 'interrupted') throw Error('无需重试。');
+    const turn = card.inflight?.turnId && await this.service.inspectTurn(card.inflight).catch(() => null);
+    if (turn?.status === 'completed') throw Error('该轮次已有完整结果，请点击「恢复回答」，无需重新发送。');
+    if (turn?.status === 'inProgress') throw Error('上次请求仍在运行，请稍后恢复回答。');
+    await this.journal.set(board.id, node.id, current => {
+      if (!['interrupted', 'sending'].includes(current.phase) || current.inflight?.id !== card.inflight?.id || current.head) throw Error('轮次状态已变化。');
+      return { phase: 'retry', message: '', inflight: null };
+    });
+    this.issues.delete(cardKey(board.id, node.id)); this.changed();
   }
   async relocate(board, node, point) {
     const { card, phase } = this.info(board, node);
@@ -125,5 +134,5 @@ export class Questions extends Observable {
     await this.journal.set(board.id, node.id, { base, message: '', phase: 'retry' });
     this.issues.delete(cardKey(board.id, node.id)); this.changed();
   }
-  close() { for (const run of this.active.values()) run.controller.abort(); }
+  close() { this.closed = true; for (const run of this.active.values()) run.controller.abort(); }
 }

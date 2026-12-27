@@ -201,3 +201,34 @@ test('A14 interrupted imports reuse stable mapping and never overwrite an unexpe
   const board = await importConfirmed(hub, await previewImport(hub, input));
   assert.equal(board.id, before.board.id); assert.equal(vault.getMarkdownFiles().length, 5);
 });
+
+
+test('A09 a rejected canvas write preserves the live selection, undo history and all files', async t => {
+  const { board, vault } = await lab(t);
+  const parent = await board.create({ title: 'Root' });
+  const child = await board.create({ parentId: parent.id, kind: 'continue' });
+  const plan = await planDeletion(board, new Set([parent.id]));
+  const before = board.doc, history = board.history.past.length;
+  vault.failed.add(board.file.path);
+  await assert.rejects(deleteConfirmed(board, plan, true), /未回收/);
+  assert.equal(board.doc, before);
+  assert.equal(board.node(child.id).parentId, parent.id);
+  assert.equal(board.history.past.length, history);
+  assert.equal(board.dirty, false); assert.deepEqual(vault.trashLog, []);
+  vault.failed.clear();
+  await deleteConfirmed(board, await planDeletion(board, new Set([parent.id])), true);
+  assert.equal(board.node(child.id).parentId, undefined);
+  assert.deepEqual(vault.trashLog, [parent.path]);
+});
+
+test('A06 replacing an external note association cannot reassign a saved thread', async t => {
+  const { board, journal } = await lab(t);
+  const original = await board.create({}), other = await board.create({});
+  await journal.set(board.id, original.id, { phase: 'saved', head: point });
+  const json = JSON.parse(board.raw);
+  Object.assign(json.nodes[0], { noteId: other.noteId, path: other.path });
+  board.file.raw = JSON.stringify(json);
+  await board.checkExternal();
+  assert.equal(board.card(original.id), undefined);
+  assert.deepEqual(journal.get(board.id, original.id).head, point);
+});

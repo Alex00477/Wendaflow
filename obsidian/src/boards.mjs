@@ -16,8 +16,18 @@ export class Board extends Observable {
     this.hub = hub; this.file = file; this.raw = raw; this.doc = decode(raw);
   }
   get id() { return this.doc.id; }
-  node(id) { return this.doc.nodes.find(n => n.id === id); }
-  card(id) { return this.hub.journal.get(this.id, id); }
+  node(id) {
+    if (this.indexed !== this.doc.nodes) {
+      this.indexed = this.doc.nodes;
+      this.byId = new Map(this.indexed.map(n => [n.id, n]));
+    }
+    return this.byId.get(id);
+  }
+  card(id) {
+    const record = this.hub.journal.get(this.id, id), n = this.node(id);
+    // An external file edit must not attach a private thread to another note.
+    return n && record?.noteId !== n.noteId ? undefined : record;
+  }
   assertLive() {
     if (this.deleted || this.hub.vault.getFileByPath(this.file.path) !== this.file) throw Error('画布文件已移除，已停止写入。');
     if (this.issue) throw Error(this.issue);
@@ -141,9 +151,31 @@ export class Board extends Observable {
     await this.hub.notes.mutate(node, raw => setProperty(raw, '理解程度', state));
   }
   async detachNodes(ids, noteTrash) {
-    this.change(ns => removeNodes(ns, ids), !noteTrash);
-    if (noteTrash) this.history = new NodeHistory();
-    await this.flush();
+    // Commit the structural change first. A rejected CAS must leave the live
+    // nodes and undo history intact, even when the user opted into trash.
+    return this.queue.run(async () => {
+      this.assertLive();
+      const before = this.doc, nodes = removeNodes(before.nodes, ids);
+      const next = { ...before, nodes, revision: before.revision + 1 };
+      const raw = encode(next);
+      this.writing = raw;
+      try {
+        await this.hub.vault.process(this.file, current => {
+          this.assertLive();
+          if (current !== this.raw || before !== this.doc || this.dirty) throw Error('画布已变化。');
+          return raw;
+        });
+        this.raw = raw;
+        const latest = this.doc;
+        const remaining = latest === before ? nodes : removeNodes(latest.nodes, ids);
+        if (noteTrash) this.history = new NodeHistory();
+        else this.history.record(latest.nodes, remaining);
+        this.doc = { ...latest, nodes: remaining, revision: next.revision };
+        this.changed();
+      } catch {
+        throw Error('画布保存失败或版本已变化，未回收笔记。请重新核对删除范围。');
+      } finally { this.writing = null; }
+    });
   }
   stop() { clearTimeout(this.timer); this.deleted = true; this.changed(); }
 }

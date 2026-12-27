@@ -16,6 +16,36 @@ const commands = () => Object.keys(app.commands.commands).filter(k => k.startsWi
 const before = commands();
 assert.equal(before.length, 6);
 step('two boards share a private child, model count ' + modelCount);
+// Use real native startup for two model IDs and workspaces. Stop immediately
+// before turn/start. The host's RPC trace never records credentials or text.
+const startup = service.rpc.call, checks = [];
+const models = [service.models.find(m => m.isDefault) || service.models[0], service.models.find(m => m.value.includes('/'))].filter(Boolean);
+const folder = path.join(root, 'optional-workspace');
+fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'AGENTS.md'), 'Synthetic instruction. Must not load.');
+service.rpc.call = async (method, params, ...args) => {
+  if (method === 'turn/start') throw Error('unexpected model request');
+  const res = await startup(method, method === 'thread/start' ? { ...params, ephemeral: true } : params, ...args);
+  if (method === 'thread/start') {
+    assert.equal(res.model, params.model);
+    assert.equal(res.reasoningEffort, params.config.model_reasoning_effort);
+    assert.equal(res.sandbox.type, 'readOnly'); assert.ok(!res.sandbox.networkAccess);
+    assert.equal(res.instructionSources?.length, 0);
+    checks.push({ qualified: params.model.includes('/'), effort: res.reasoningEffort, tools: params.config['features.shell_tool'] });
+  }
+  if (method === 'mcpServerStatus/list') assert.ok(res.data.every(i => i.runtimeStatus === 'disabled' && !Object.keys(i.tools).length));
+  return res;
+};
+for (const [idx, model] of models.entries()) {
+  const controller = new AbortController(); let checked = false;
+  const request = { id: crypto.randomUUID(), text: 'not sent', model: model.value,
+    effort: model.defaultReasoningEffort || model.supportedReasoningEfforts[0], tools: !!idx, workspace: idx ? folder : '' };
+  await assert.rejects(service.run(request, { signal: controller.signal, approve: async () => false, emit() {},
+    verified(session) { assert.equal(session.cwd, request.workspace || service.scratch); checked = true; controller.abort(); } }));
+  assert.ok(checked, 'verified before sending');
+}
+service.rpc.call = startup;
+step('native thread policies verified without model calls');
+result.threadPolicies = checks;
 const liveDir = process.env.WF_COMPLETED_LAB;
 if (liveDir) {
   assert.equal(path.dirname(path.resolve(liveDir)), path.dirname(root));
