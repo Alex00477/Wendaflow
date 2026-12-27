@@ -1,0 +1,95 @@
+// Real CLI, no model requests. Reuse only the synthetic opt-in test's saved
+// checkpoints to verify recovery without replaying a paid turn.
+const board = await hub.create('服务验证');
+await plugin.openBoard(board.file);
+await Promise.all([service.ensure(), service.ensure()]);
+const first = service.child, modelCount = service.models.length;
+const qualified = service.models.filter(m => m.value.includes('/')).length;
+assert.ok(first && modelCount && service.phase === 'ready');
+const second = await hub.create('第二实例');
+const secondView = await plugin.openBoard(second.file);
+assert.equal(first, service.child);
+secondView.leaf.detach();
+await plugin.openBoard(board.file);
+assert.equal(first, service.child);
+const commands = () => Object.keys(app.commands.commands).filter(k => k.startsWith('wendaflow:')).sort();
+const before = commands();
+assert.equal(before.length, 6);
+step('two boards share a private child, model count ' + modelCount);
+const liveDir = process.env.WF_COMPLETED_LAB;
+if (liveDir) {
+  assert.equal(path.dirname(path.resolve(liveDir)), path.dirname(root));
+  assert.match(path.basename(liveDir), /^wendaflow-host-[a-zA-Z0-9_-]+$/);
+  assert.ok(fs.readFileSync(path.join(liveDir, 'step.txt'), 'utf8').includes('two exact forks'));
+  const folder = path.join(liveDir, 'home', '.wendaflow-obsidian');
+  const ledger = JSON.parse(fs.readFileSync(path.join(folder, fs.readdirSync(folder)[0], 'sessions-v1.json')));
+  const copies = Object.values(ledger.cards).filter(c => c.phase === 'saved');
+  assert.equal(copies.length, 3);
+  const [parent, a, b] = copies;
+  assert.deepEqual(a.base, parent.head); assert.deepEqual(b.base, parent.head);
+  assert.equal(new Set(copies.map(c => c.head.threadId)).size, 3);
+  const calls = [], call = service.rpc.call;
+  service.rpc.call = (method, ...args) => {
+    calls.push(method);
+    if (method !== 'thread/read') throw Error('unexpected call during recovery');
+    return call(method, ...args);
+  };
+  const rootTurn = await service.readTurn(parent.head);
+  const marker = rootTurn.items.find(i => i.type === 'agentMessage').text.match(/TEST-[a-f0-9]{8}/)?.[0];
+  assert.ok(marker);
+  const answer = async n => (await service.readTurn(n.head)).items.filter(i => i.type === 'agentMessage').map(i => i.text).join(' ');
+  const A = await answer(a), B = await answer(b);
+  assert.ok(A.includes(marker) && B.includes(marker));
+  assert.ok(A.includes('SiblingA-') && !B.includes('SiblingA-') && !B.includes('EDIT-'));
+  const target = await board.create({ title: '恢复测试', content: '现有编辑 [[保留链接]] ![[附件.png]]' });
+  const input = rootTurn.items.find(i => i.type === 'userMessage').content.find(i => i.type === 'text').text;
+  await plugin.journal.set(board.id, target.id, { phase: 'sending', draft: input, inflight: { id: parent.requestId, ...parent.head } });
+  const file = app.vault.getFileByPath(target.path);
+  const old = app.vault.process;
+  app.vault.process = function(f, fn, ...args) {
+    if (f === file) return Promise.reject(Error('simulated save failure'));
+    return old.call(this, f, fn, ...args);
+  };
+  try { await assert.rejects(plugin.questions.recover(board, target), /未保存/); }
+  finally { app.vault.process = old; }
+  assert.equal(plugin.questions.info(board, target).phase, 'pending');
+  assert.equal(calls.length, 4);
+  const pane = await notes.open(target);
+  await wait(() => pane.view.editor?.getValue().includes('现有编辑'), 'native edit during recovery');
+  const ed = pane.view.editor;
+  ed.replaceRange('\n保存前的新编辑', ed.offsetToPos(ed.getValue().length));
+  await plugin.questions.persist(board, target);
+  await plugin.questions.persist(board, target);
+  const saved = await app.vault.read(file);
+  assert.equal(saved.split('## 回答').length, 2);
+  assert.ok(saved.includes(marker) && saved.includes('保存前的新编辑') && saved.includes('[[保留链接]] ![[附件.png]]'));
+  assert.equal(calls.length, 4);
+  service.rpc.call = call;
+  pane.detach();
+  step('three real turns verified, saved once in editor after simulated failure with no resend');
+  result.recovery = { reads: calls.length, newRequests: 0, nativeEdit: true, once: true, distinctThreads: 3 };
+}
+await board.flush();
+first.kill();
+await wait(() => service.phase === 'ready' && service.child !== first, 'automatic reconnect', 30000);
+const secondChild = service.child;
+await service.reconnect();
+await wait(() => secondChild.exitCode !== null || secondChild.signalCode, 'manual reconnect releases old child');
+const finalChild = service.child;
+assert.notEqual(finalChild, secondChild);
+step('automatic and manual reconnect');
+await app.plugins.disablePlugin('wendaflow');
+await wait(() => finalChild.exitCode != null || finalChild.signalCode, 'unload releases child');
+await wait(() => !commands().length && !plugin.views.size && !plugin.attachments.size, 'unregister resources');
+await app.plugins.enablePlugin('wendaflow');
+const enabled = app.plugins.getPlugin('wendaflow');
+assert.notEqual(enabled, plugin);
+assert.deepEqual(commands(), before);
+const reopened = await enabled.openBoard(board.file);
+await wait(() => reopened.contentEl.querySelector('.wendaflow-stage'), 'remount after re-enable');
+await enabled.service.ensure();
+const after = enabled.service.child;
+await app.plugins.disablePlugin('wendaflow');
+await wait(() => after.exitCode !== null || after.signalCode, 'second unload releases child');
+step('no duplicate commands, no owned children left');
+result.lifecycle = { modelCount, qualified, sharedChild: true, automaticReconnect: true, manualReconnect: true, reenabled: true, commands: before.length, stopped: true };

@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {mkdir, readdir, stat, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
+import {setTimeout as nodeTimeout, clearTimeout as clearTimeoutForChild} from 'node:timers';
 import path from 'node:path';
 
 // Only launch a local executable (or the npm package's JS entry point). Never
@@ -61,7 +62,14 @@ export async function connectCodex(cwd, receive, signal, launch = {}) {
     for (const finish of pending.values()) finish({error:{code:'disconnected'}});
     pending.clear();
     child.stdin.end();
-    if (child.exitCode === null) setTimeout(() => {if (child.exitCode === null) child.kill();},1500).unref();
+    // Electron's window.setTimeout returns a number. Use a Node timer for
+    // process cleanup and never schedule another kill after a signalled exit.
+    if (child.exitCode === null && !child.signalCode) {
+      const timer = nodeTimeout(() => { if (child.exitCode === null && !child.signalCode) child.kill(); }, 1500);
+      timer.unref();
+      child.once('exit', () => clearTimeoutForChild(timer));
+    }
+    signal?.removeEventListener('abort',close);
     receive?.({method:'disconnect'});
   }
   child.once('error',close).once('exit',close);

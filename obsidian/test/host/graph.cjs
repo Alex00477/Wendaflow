@@ -1,0 +1,71 @@
+card(rootNode).querySelector('.wendaflow-content p').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+await pause(200);
+assert.equal(app.workspace.getLeavesOfType('markdown').filter(leaf => leaf.view.file === nodeFile).length, 1);
+assert.equal(view.file, board.file);
+editor.leaf.detach();
+await app.workspace.revealLeaf(view.leaf);
+app.workspace.leftSplit.collapse();
+await pause(300);
+const child = (parent, kind, title) => board.create({ parentId: parent.id, kind, title });
+const variable = await child(rootNode, 'continue', '变量');
+const fn = await child(rootNode, 'continue', '函数');
+const orange = await child(rootNode, 'branch', '发展历史');
+const alternate = await child(rootNode, 'branch', '常见用途');
+const early = await child(orange, 'continue', '早期版本');
+const modern = await child(orange, 'continue', '现代版本');
+const gold = await child(orange, 'branch', '语言设计者');
+await pause(500);
+click(host, '自动整理');
+await pause(500);
+click(host, '适应画布');
+await picture('tree');
+const edge = n => q('[data-target="' + n.id + '"]');
+const pathOf = n => edge(n).querySelector('.wendaflow-line-path');
+for (const n of [variable, fn, early, modern]) {
+  assert.equal(edge(n).dataset.edge, 'continue');
+  assert.match(pathOf(n).getAttribute('d'), / L /);
+}
+assert.equal(pathOf(early).getAttribute('stroke'), '#EA761B');
+assert.equal(pathOf(modern).getAttribute('stroke'), '#EA761B');
+assert.equal(pathOf(gold).getAttribute('stroke'), '#E1AD16');
+assert.match(pathOf(gold).getAttribute('d'), / C | Q /);
+const depth = [gold];
+for (let i = 3; i <= 8; i++) depth.push(await child(depth.at(-1), 'branch', '层级 ' + i));
+await pause(300); click(host, '自动整理'); await pause(600); click(host, '适应画布');
+await wait(() => edge(depth.at(-1)), 'deepest branch');
+assert.equal(edge(depth.at(-1)).dataset.level, '8');
+assert.equal(pathOf(depth.at(-1)).getAttribute('stroke'), pathOf(depth.at(-2)).getAttribute('stroke'));
+assert.equal(all('.wendaflow-line-path').length, 13);
+const checkWidth = () => assert.ok(all('.wendaflow-line-path').every(p => getComputedStyle(p).strokeWidth === '7px'));
+checkWidth();
+const visibleCards = all('.wendaflow-card');
+for (const [i, el] of visibleCards.entries()) {
+  const a = el.getBoundingClientRect();
+  for (const other of visibleCards.slice(0, i)) {
+    const b = other.getBoundingClientRect();
+    assert.ok(a.right <= b.left || a.left >= b.right || a.top >= b.bottom || a.bottom <= b.top, 'visible cards overlap');
+  }
+}
+const fold = n => card(n).querySelector('.wendaflow-fold').click();
+fold(depth.at(-2)); await pause(100);
+assert.equal(edge(depth.at(-1)), null);
+fold(orange); await pause(100);
+assert.ok(edge(early)); assert.equal(edge(gold), null);
+fold(rootNode); await pause(100);
+assert.equal(all('.wendaflow-line-path').length, 2);
+fold(rootNode); await pause(100); assert.ok(edge(early)); assert.equal(edge(gold), null);
+fold(orange); await pause(100); assert.equal(edge(depth.at(-1)), null);
+fold(depth.at(-2)); await pause(100); assert.ok(edge(depth.at(-1)));
+assert.equal(card(fn).querySelector('.wendaflow-fold'), null);
+const bodyClass = document.body.className;
+document.body.classList.remove('theme-light'); document.body.classList.add('theme-dark');
+await picture('deep-dark'); checkWidth();
+assert.notEqual(getComputedStyle(edge(variable).querySelector('.wendaflow-halo')).stroke, 'rgba(0, 0, 0, 0)');
+document.body.className = bodyClass;
+view.locate(rootNode.id); await pause(160);
+click(host, '恢复 100%'); await pause(120); checkWidth();
+await picture('trunk');
+step('multiple paths, 13 edges, 7px, depth 8, no overlap and nested folding');
+result.graph = { count: board.doc.nodes.length, width: '7px', depth: 8, twoContinues: true, folds: true };
+assert.equal(service.phase, 'offline');
+await board.flush();

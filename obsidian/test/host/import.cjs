@@ -1,0 +1,70 @@
+{
+  const { vault } = app;
+  const original = fs.readFileSync(path.join(root, 'sample.zip'));
+  const select = async () => {
+    const completion = plugin.import();
+    completion.catch(() => {});
+    await wait(() => currentModal()?.querySelector('input[type=file]'), 'import picker');
+    const input = currentModal().querySelector('input[type=file]');
+    const dt = new DataTransfer();
+    dt.items.add(new File([original], 'sample.zip', { type: 'application/zip' }));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => currentModal()?.querySelector('form'), 'import preview');
+    const modal = currentModal();
+    return { modal, completion };
+  };
+  const start = vault.getFiles().length;
+  const first = await select();
+  const expected = ['6 个节点', '2 条连线', '2 轮历史', '1 个附件', '1 个原生定位', '缺失', '额外父节点'];
+  expected.forEach(label => assert.ok(first.modal.textContent.includes(label), label));
+  await picture('import-preview');
+  click(first.modal, '取消'); await first.completion;
+  assert.equal(vault.getFiles().length, start);
+  assert.equal(Object.keys(plugin.journal.state.imports).length, 0);
+  const interrupted = await select();
+  const create = vault.create;
+  vault.create = function(p, ...args) {
+    if (p.endsWith('/后续问题.md')) return Promise.reject(Error('simulated interruption'));
+    return create.call(this, p, ...args);
+  };
+  click(interrupted.modal, '确认导入');
+  try { await assert.rejects(interrupted.completion, /simulated/); } finally { vault.create = create; }
+  const partial = Object.values(plugin.journal.state.imports)[0];
+  assert.ok(partial && !partial.complete);
+  const firstFile = vault.getFileByPath(partial.mapping[0].path);
+  assert.ok(firstFile);
+  await vault.process(firstFile, raw => raw + '\n用户修改不被覆盖\n');
+  const conflict = await vault.create(partial.mapping[1].path, '在此已有的文件');
+  const retry = await select();
+  assert.ok(retry.modal.textContent.includes('中断') && retry.modal.textContent.includes('禁止覆盖'));
+  click(retry.modal, '确认导入'); await assert.rejects(retry.completion, /冲突/);
+  assert.equal(await vault.read(conflict), '在此已有的文件');
+  await vault.rename(conflict, '同名文件已移出.md');
+  const recover = await select(); click(recover.modal, '确认导入'); await recover.completion;
+  const manifest = Object.values(plugin.journal.state.imports)[0];
+  assert.ok(manifest.complete);
+  const file = vault.getFileByPath(manifest.path), imported = await hub.open(file);
+  assert.equal(imported.doc.id, partial.id);
+  const [a, b, c, d, e, group] = imported.doc.nodes;
+  assert.equal(group.noteId, undefined);
+  assert.equal(b.parentId, a.id); assert.equal(b.edgeKind, 'continue'); assert.equal(c.edgeKind, 'branch'); assert.ok(a.folded);
+  assert.ok(imported.card(a.id).head && imported.card(b.id).phase === 'legacy');
+  assert.ok(!plugin.questions.info(imported, b).canSend);
+  const files = await Promise.all([a, b, c, d, e].map(n => vault.read(vault.getFileByPath(n.path))));
+  assert.ok(['历史一', '历史二', '当前回答', '[[保留引用]]', '用户修改不被覆盖', '理解程度: 已理解'].every(s => files[0].includes(s)));
+  assert.ok(files[1].includes('理解程度: 暂时搁置') && files[1].includes('仍能阅读'));
+  assert.ok(files[3].includes('原始标记') && files[4].includes('过去的结果'));
+  const reportFile = await vault.read(vault.getFileByPath(manifest.folder + '/导入清单.json'));
+  assert.equal(JSON.parse(reportFile).mapping.length, 6);
+  assert.doesNotMatch([...files, reportFile, await vault.read(file)].join(''), /do-not-copy|synthetic-thread/);
+  assert.equal(await vault.read(vault.getFileByPath(manifest.attachments[0])), '本地附件');
+  const count = vault.getFiles().length;
+  const repeat = await select(); assert.ok(repeat.modal.textContent.includes('此前已导入'));
+  click(repeat.modal, '确认导入'); await repeat.completion;
+  assert.equal(vault.getFiles().length, count);
+  assert.ok(fs.readFileSync(path.join(root, 'sample.zip')).equals(original));
+  result.import = { nodes: 6, notes: 5, histories: 2, savedPoint: 1, attachments: 1, warnings: manifest.warnings.length,
+    previewReadOnly: true, conflictRetained: true, resumed: true, repeatNoDuplicates: true };
+  step('real WDF ZIP preview, interrupted import, conflict, resume and repeat');
+}
