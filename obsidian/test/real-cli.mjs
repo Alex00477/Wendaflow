@@ -17,7 +17,7 @@ const service = new DesktopService({}, async (...args) => {
         { modelMatched: result.model === params.model, effort: result.reasoningEffort, sandbox: result.sandbox?.type,
           reviewer: result.approvalsReviewer, history: result.thread.turns?.length, loadedInstructions: result.instructionSources?.length });
       return result;
-    } catch (error) { console.log('rpc failed', method, String(error.message).slice(0, 180)); throw error; }
+    } catch (error) { console.log('rpc failed', method); throw error; }
   } };
 });
 const marker = 'WF' + randomUUID().slice(0, 8), edited = 'LOCAL_ONLY_' + randomUUID();
@@ -27,15 +27,14 @@ async function turn(text, base, selection = model) {
   const timeout = setTimeout(() => controller.abort(), 100000);
   try {
     const result = await service.run({ id: randomUUID(), text, base, model: selection.value,
-      effort: effortFor(selection, { [selection.value]: 'low' }), workspace: '', tools: false }, {
+      effort: effortFor(selection, { [selection.value]: 'low' }), workspace: '', permission: base ? 'ask' : 'full' }, {
       emit: message => notices.push(message.type), approve: async () => false, signal: controller.signal });
     const request = calls.findLast(c => c.method === 'turn/start' && c.params.threadId === result.head.threadId).params;
     assert.deepEqual(request.input, [{ type: 'text', text }]);
     assert.equal(request.model, selection.value);
     assert.equal(request.effort, result.effort);
     assert.equal(request.cwd, service.scratch);
-    assert.equal(request.sandboxPolicy.type, 'readOnly');
-    assert.deepEqual(request.environments, []);
+    assert.equal(request.sandboxPolicy, undefined);
     return result;
   } finally { clearTimeout(timeout); }
 }

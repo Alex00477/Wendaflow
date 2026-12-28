@@ -30,7 +30,7 @@ export class Questions extends Observable {
     if (this.active.has(key) || !sendable(board.card(node.id))) return;
     await this.journal.set(board.id, node.id, card => sendable(card) ? { draft: text } : {});
   }
-  async send(board, node, { text, model, effort, workspace = '', tools = false, attachments = [] }) {
+  async send(board, node, { text, model, effort, workspace = '', permission, attachments = [] }) {
     board.assertLive();
     const key = cardKey(board.id, node.id), { card, canSend } = this.info(board, node);
     if (node.type !== 'conversation' || !canSend || !text?.trim() || !model) throw Error('请检查问题、模型与卡片的首次发送状态。');
@@ -49,7 +49,7 @@ export class Questions extends Observable {
       await this.journal.set(board.id, node.id, { phase: 'sending', draft: text, message: '', inflight: { id } });
       started = true;
       controller.signal.throwIfAborted();
-      const result = await this.service.run({ id, text, model, effort, workspace, tools, attachments, base }, {
+      const result = await this.service.run({ id, text, model, effort, workspace, permission, attachments, base }, {
         signal: controller.signal,
         verified: session => savePoint({ threadId: session.thread.id }),
         started: savePoint,
@@ -59,6 +59,7 @@ export class Questions extends Observable {
             run.pieces.set(event.id, (run.pieces.get(event.id) || '') + event.text);
             run.text = [...run.pieces.values()].join('\n\n');
           } else if (event.type === 'tool') run.tools.push(event.name);
+          else if (event.type === 'review') run.review = event.status;
           this.changed();
         },
         approve: detail => this.approve(detail, controller.signal, node),

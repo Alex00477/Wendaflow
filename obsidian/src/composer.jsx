@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { realpath } from 'node:fs/promises';
+import { PERMISSIONS, permissionValue } from './permissions.mjs';
 import { frozenPoint } from './document.mjs';
-import { effortFor, workspaceContainsVault, workspacePath } from './service.mjs';
+import { effortFor, workspacePath } from './service.mjs';
 import { attempt, confirmAction, dialog, inputDialog, messageOf, tell, useStore } from './dialogs.jsx';
 import { pendingText } from './questions.mjs';
 
@@ -14,7 +14,6 @@ async function chooseFolder() {
 }
 
 async function material(file) {
-  if (file.size > 6 * 1024 * 1024) throw Error('单个材料需小于 6 MB。');
   if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
     const dataUrl = 'data:' + file.type + ';base64,' + Buffer.from(await file.arrayBuffer()).toString('base64');
     return { name: file.name, dataUrl };
@@ -31,7 +30,7 @@ function Composer({ plugin, board, node, parent, kind, close, initial }) {
   const [choice, setChoice] = useState(settings.model);
   const [levels, setLevels] = useState(settings.efforts);
   const [workspace, setWorkspace] = useState('');
-  const [tools, setTools] = useState(false), [picking, setPicking] = useState(false);
+  const [permission, setPermission] = useState(permissionValue(settings.permission)), [picking, setPicking] = useState(false);
   const [files, setFiles] = useState([]), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const draft = useRef(prompt);
   const selected = service.models.find(m => m.value === choice) || (!choice ? service.models.find(m => m.isDefault) || service.models[0] : null);
@@ -55,9 +54,6 @@ function Composer({ plugin, board, node, parent, kind, close, initial }) {
     try {
       if (send && (!prompt.trim() || !selected || service.phase !== 'ready')) throw Error('请输入问题并选择当前可用的 CLI 模型。');
       const path = send ? await workspacePath(workspace) : '';
-      const vault = await realpath(plugin.app.vault.adapter.getBasePath());
-      if (path && workspaceContainsVault(path, vault) && !await confirmAction(plugin, '工作区与笔记库重叠',
-        '此目录覆盖笔记库或位于其中。CLI 工具可能读取笔记和附件，只读权限不能阻止读取。确认将此目录用于本次请求吗？', '确认使用此目录', true)) return;
       const attachments = send ? await Promise.all(files.map(material)) : [];
       let base = null;
       if (parent) {
@@ -68,10 +64,10 @@ function Composer({ plugin, board, node, parent, kind, close, initial }) {
           '子卡将从空上下文开始。即使父卡稍后收到回答，继承点也不会改变。', '从空上下文开始')) return;
       }
       if (send) {
-        settings.model = selected.value; settings.efforts = levels;
+        settings.permission = permission; settings.model = selected.value; settings.efforts = levels;
         await plugin.saveSettings();
       }
-      close({ send, title, text: prompt.trim(), base, model: selected?.value, effort, workspace: path, tools, attachments });
+      close({ send, title, text: prompt.trim(), base, model: selected?.value, effort, workspace: path, permission, attachments });
     } catch (e) { setError(messageOf(e)); }
     finally { setBusy(false); }
   }
@@ -93,13 +89,11 @@ function Composer({ plugin, board, node, parent, kind, close, initial }) {
       <button type="button" onClick={attempt(choose)} disabled={picking}>选择</button>
       <button type="button" onClick={() => setWorkspace('')}>清空</button></div>
     {picking && <small>若选择窗口被遮挡，请用系统任务切换器查看。也可取消后手填。</small>}
-    <details><summary>本次材料与工具{files.length ? ' · ' + files.length + ' 份材料' : ''}{tools ? ' · 已允许工具' : ''}</summary>
-      <input type="file" multiple onChange={e => { const list = [...e.target.files];
-        if (list.length > 6 || list.reduce((sum, f) => sum + f.size, 0) > 12 * 1024 * 1024) { e.target.value = ''; setFiles([]); setError('最多 6 份材料，合计不超过 12 MB。'); }
-        else { setFiles(list); setError(''); }
-      }}/>
-      <label className="wendaflow-check"><input type="checkbox" checked={tools} onChange={e => setTools(e.target.checked)}/>允许本次请求使用本机 CLI 工具</label>
-      <small>默认关闭环境工具。打开后，CLI 只读沙箱仍可能读取工作区以外的文件，包括笔记。升级权限时逐次询问，关闭弹窗即拒绝。</small>
+    <label>Codex 权限<select aria-label="Codex 权限" value={permission} onChange={e => setPermission(e.target.value)}>
+      {Object.entries(PERMISSIONS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
+    </select></label><small>{PERMISSIONS[permission].desc}</small>
+    <details><summary>本次材料{files.length ? ' · ' + files.length + ' 份材料' : ''}</summary>
+      <input type="file" multiple onChange={e => setFiles([...e.target.files])}/>
     </details>
     <small>仅发送问题、明确选择的材料和原生历史。卡片正文不会自动加入。</small>
     {service.phase !== 'ready' && <div className="wendaflow-inline"><small>{service.message}</small>

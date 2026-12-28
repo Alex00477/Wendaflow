@@ -173,8 +173,9 @@ export async function runCodexTurn(request,hooks) {
 
 async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connectCodex,policy,started,verified}) {
   const {model,effort} = request;
-  const options = {...policy?.thread,cwd,model,approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only',
+  const options = {approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only',...policy?.thread,cwd,model,
     ...(effort || policy?.config ? {config:{...policy?.config,...(effort ? {model_reasoning_effort:effort} : {})}} : {})};
+  if (options.permissions) delete options.sandbox;
   let threadId,turnId,finish,starting=false,stopping=false,finished=false;
   const done = new Promise(resolve => {finish=turn=>{finished=true;resolve(turn);};});
   const messages = new Map(),changes = new Map();
@@ -182,6 +183,12 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
   function receive({method,id,params:p},reply) {
     if (method === 'disconnect') {finish(null);return;}
     if (id != null) {
+      if (policy?.serverRequest) {
+        const valid = !finished && !signal.aborted && threadId && p?.threadId === threadId &&
+          turnId && (p.turnId === turnId || (p.turnId == null && method === 'mcpServer/elicitation/request'));
+        return Promise.resolve().then(() => policy.serverRequest(method, p, valid ? approval => approve(approval) : null, cwd, changes.get(p?.itemId)))
+          .then(result => reply(!finished && !signal.aborted && valid ? result : policy.cancelRequest(method)), () => reply(policy.cancelRequest(method)));
+      }
       const command = method === 'item/commandExecution/requestApproval';
       const file = method === 'item/fileChange/requestApproval';
       if (finished || signal.aborted || !threadId || p?.threadId !== threadId || (policy && !turnId) || (turnId && p.turnId !== turnId) || (!command && !file)) return reply(null);
@@ -204,6 +211,7 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
       if (['commandExecution','fileChange','mcpToolCall','webSearch'].includes(p.item.type)) emit({type:'tool',name:p.item.type});
     }
     if (method === 'item/completed' && p.item.type === 'agentMessage') messages.set(p.item.id,p.item.text);
+    policy?.notify?.(method,p,emit);
     if (method === 'turn/completed') finish(p.turn);
   }
   const rpc = await connect(cwd,receive);
@@ -220,7 +228,9 @@ async function executeTurn(request,input,cwd,{signal,emit,approve,connect=connec
     signal.throwIfAborted();
     const session = await openThread(rpc,request,options);
     threadId = session.thread.id;
-    if (session.model !== model || path.relative(cwd,session.cwd) || session.approvalPolicy !== 'on-request' || session.approvalsReviewer !== 'user' || session.sandbox?.type !== 'readOnly') {
+    const confirmed = policy?.verifyPermissions ? policy.verifyPermissions(session) :
+      session.approvalPolicy === 'on-request' && session.approvalsReviewer === 'user' && session.sandbox?.type === 'readOnly';
+    if (session.model !== model || path.relative(cwd,session.cwd) || !confirmed) {
       throw new Error('Codex CLI did not confirm the selected model, workspace or permission policy.');
     }
     signal.throwIfAborted();

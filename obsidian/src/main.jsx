@@ -11,7 +11,7 @@ import { Canvas } from './canvas.jsx';
 import { approve, attempt, importDialog, inputDialog, library, messageOf, recovery, relatedDialog, tell } from './dialogs.jsx';
 
 const VIEW_TYPE = 'wendaflow-canvas';
-const defaults = { folder: DEFAULT_DIR, last: '', model: '', efforts: {}, cli: '' };
+const defaults = { folder: DEFAULT_DIR, last: '', model: '', efforts: {}, cli: '', permission: 'full' };
 
 class CanvasError extends React.Component {
   state = {};
@@ -86,7 +86,7 @@ class Preferences extends PluginSettingTab {
         ['整理笔记', '双击标题或正文，在相邻窗格编辑。点理解程度同步笔记属性。当前笔记可用「查看潜在关联节点」，只有点插入才会写入双链。'],
         ['操控画布', '拖动卡头移动，右下角调尺寸。滚轮缩放，拖空白处平移，Shift 拖动框选。Ctrl 或 ⌘ 加 Z 撤销，F 组合键定位，0 适应画布。'],
         ['保存与恢复', '每个画布目录包含 .wflow 文件、Markdown 和 attachments。笔记独立于 CLI。保存失败时在卡片查看并重试保存，或打开「恢复记录」。'],
-        ['权限与删除', '工具默认关闭。启用本次工具后，只读权限仍可能读取本机文件。逐次审批，关闭即拒绝。删除默认保留笔记，明确勾选后才回收可核对的非共享笔记。'],
+        ['权限与删除', '提问时可选请求批准、帮我批准、完全访问权限，默认完全访问。删除单节点默认同时回收笔记，整图默认保留。共享笔记受保护。'],
       ]) new Setting(el).setName(title).setDesc(copy);
       return;
     }
@@ -189,8 +189,8 @@ export default class Wendaflow extends Plugin {
     if (this.journal.locked) tell('本机恢复文件不可读，已停用会话写入。笔记仍可阅读和编辑。');
   }
   saveSettings() {
-    const { folder, last, model, efforts, cli } = this.settings;
-    this.saves = this.saves.catch(() => {}).then(() => this.saveData({ folder, last, model, efforts, cli }));
+    const snapshot = structuredClone(this.settings);
+    this.saves = this.saves.catch(() => {}).then(() => this.saveData(snapshot));
     return this.saves;
   }
   remember(file) {

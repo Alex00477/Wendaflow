@@ -29,7 +29,9 @@ function fakeAppServer(t) {
           const thread = { id: uid(), turns: parent?.turns.slice(0, parent.turns.findIndex(t => t.id === params.lastTurnId) + 1) || [] };
           history.set(thread.id, thread);
           return { thread, cwd: params.cwd, model: params.model, approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer,
-            sandbox: { type: 'readOnly', networkAccess: false }, reasoningEffort: params.config.model_reasoning_effort };
+            sandbox: params.permissions ? { type: 'workspaceWrite', networkAccess: false } : { type: 'dangerFullAccess' },
+            activePermissionProfile: { id: params.permissions }, runtimeWorkspaceRoots: params.runtimeWorkspaceRoots,
+            reasoningEffort: params.config?.model_reasoning_effort };
         }
         if (method === 'turn/start') {
           const turn = { id: uid(), status: 'inProgress' }, threadId = params.threadId;
@@ -175,25 +177,21 @@ test('A07 cancellation alone permits same-card retry and does not terminate anot
   assert.equal(calls.filter(c => c.method === 'turn/interrupt').length, 1);
 });
 
-test('A11 model identity, compatible effort, opt-in tools and one-time approvals are scoped by turn', async t => {
+test('A11 native approval requests are scoped by turn, reviewer and workspace', async t => {
   const { board, dir, wait, send, calls, approve, approvals, service } = await setup(t);
-  const n = await board.create({}), off = await board.create({});
-  const run = send(n, 'tools allowed', { tools: true, workspace: dir });
-  const noTools = send(off, 'tools off');
-  const [a, b] = await Promise.all([wait('tools allowed'), wait('tools off')]);
-  assert.deepEqual(await approve('tools allowed', { turnId: 'not-mine' }), null);
-  assert.deepEqual(await approve('tools allowed', { additionalPermissions: {} }), { decision: 'decline' });
-  assert.deepEqual(await approve('tools off'), { decision: 'decline' });
-  assert.deepEqual(await approve('tools allowed'), { decision: 'accept' });
-  assert.deepEqual(approvals, [n.id]);
-  const sent = calls.find(c => c.method === 'turn/start' && c.params.threadId === a.info.threadId).params;
-  const args = calls.find(c => c.method === 'turn/start' && c.params.threadId === b.info.threadId).params;
-  assert.equal(sent.model, model); assert.equal(sent.effort, 'ultra'); assert.equal(sent.cwd, await realpath(dir));
-  assert.equal(args.cwd, service.scratch); assert.deepEqual(args.environments, []);
-  assert.equal(sent.approvalPolicy, 'on-request'); assert.equal(sent.sandboxPolicy.type, 'readOnly');
+  const nodes = await Promise.all([0,1,2].map(() => board.create({})));
+  const jobs = ['ask','auto',undefined].map((permission,i) => send(nodes[i], 'case'+i, { permission, workspace: i ? '' : dir }));
+  const active = await Promise.all(nodes.map((_,i) => wait('case'+i)));
+  assert.deepEqual(await approve('case0', { turnId: 'wrong' }), { decision: 'decline' });
+  assert.deepEqual(await approve('case0', { additionalPermissions: {} }), { decision: 'accept' });
+  assert.deepEqual(approvals,[nodes[0].id]);
+  const starts = calls.filter(c => c.method === 'thread/start').map(c => c.params);
+  assert.ok(starts.some(p => p.cwd === dir && p.permissions === ':workspace' && p.approvalsReviewer === 'user'));
+  assert.ok(starts.some(p => p.approvalsReviewer === 'auto_review' && p.approvalPolicy === 'on-request'));
+  assert.ok(starts.some(p => p.sandbox === 'danger-full-access' && p.approvalPolicy === 'never'));
   assert.equal(effortFor(service.models[0], { [model]: 'max' }), 'medium');
   assert.equal(workspaceContainsVault(dir, dir), true);
-  a.finish('allowed'); b.finish('not allowed'); await Promise.all([run, noTools]);
+  active.forEach(r => r.finish('ok')); await Promise.all(jobs);
 });
 
 test('A12 single-flight health, disconnect then manual reconnect, unavailable CLI still permits editing', async t => {
@@ -243,24 +241,17 @@ test('A07 unload interrupts a live request without granting an implicit resend',
 });
 
 
-test('A11 deny configured external tools before a prompt, even for an explicitly allowed local shell', async t => {
-  const { board, service, send, calls, questions } = await setup(t);
+test('A11 policy mismatch stops before sending and does not override native tools', async t => {
+  const { board, service, send, calls } = await setup(t);
   await service.ensure();
   const call = service.rpc.call;
   service.rpc.call = async (method, params) => {
-    if (method === 'mcpServerStatus/list') return params.cursor ? { data: [{ runtimeStatus: 'connected', tools: { read: {} } }] } :
-      { data: [{ runtimeStatus: 'disabled', tools: {} }], nextCursor: 'two' };
-    return call(method, params);
+    const result = await call(method, params);
+    if (method === 'thread/start') result.approvalsReviewer = 'user';
+    return result;
   };
   const node = await board.create({});
-  await assert.rejects(send(node, 'must not leave', { tools: true }), /外部工具/);
-  assert.equal(questions.info(board, node).phase, 'failed');
+  await assert.rejects(send(node, 'must not leave', { permission: 'auto' }), /所选权限/);
   assert.equal(calls.filter(c => c.method === 'turn/start').length, 0);
-  const { params } = calls.find(c => c.method === 'thread/start');
-  assert.deepEqual(params.config.mcp_servers, { lab: { enabled: false } });
-  assert.equal(params.config['features.shell_tool'], true);
-  assert.equal(params.config['features.browser_use'], false);
-  assert.equal(params.config['features.computer_use'], false);
-  assert.equal(params.config.project_doc_max_bytes, 0);
-  assert.doesNotMatch(JSON.stringify(calls), /must not leave|do-not-forward/);
+  assert.doesNotMatch(JSON.stringify(calls), /must not leave|mcp_servers|shell_tool|project_doc_max_bytes/);
 });

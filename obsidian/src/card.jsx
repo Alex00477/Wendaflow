@@ -28,6 +28,7 @@ function Conversation({ plugin, board, n, compose, disabled }) {
   if (phase === 'sending') return <div className="wendaflow-generation" data-wf-control="stream">
     <div className="wendaflow-inline"><span>{running.text ? '正在回答' : '正在思考…'}</span>
       <button onClick={() => questions.cancel(board, n)}>取消</button></div>
+    {running.review && <small>Codex 自动审查 · {running.review}</small>}
     {running.tools.length > 0 && <small>已调用 {running.tools.map(t => toolNames[t] || '工具').join('、')}</small>}
     <div className="wendaflow-stream">{running.text}</div>
   </div>;

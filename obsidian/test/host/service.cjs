@@ -28,11 +28,10 @@ service.rpc.call = async (method, params, ...args) => {
   if (method === 'thread/start') {
     assert.equal(res.model, params.model);
     assert.equal(res.reasoningEffort, params.config.model_reasoning_effort);
-    assert.equal(res.sandbox.type, 'readOnly'); assert.ok(!res.sandbox.networkAccess);
-    assert.equal(res.instructionSources?.length, 0);
-    checks.push({ qualified: params.model.includes('/'), effort: res.reasoningEffort, tools: params.config['features.shell_tool'] });
+    assert.equal(res.sandbox.type, params.permissions ? 'workspaceWrite' : 'dangerFullAccess');
+    assert.equal(res.approvalsReviewer, params.approvalsReviewer);
+    checks.push({ qualified: params.model.includes('/'), effort: res.reasoningEffort, reviewer: res.approvalsReviewer, sandbox: res.sandbox.type });
   }
-  if (method === 'mcpServerStatus/list') assert.ok(res.data.every(i => i.runtimeStatus === 'disabled' && !Object.keys(i.tools).length));
   return res;
 };
 {
@@ -44,7 +43,9 @@ service.rpc.call = async (method, params, ...args) => {
   const [choice, effort] = form.querySelectorAll('select');
   const folderInput = form.querySelector('[placeholder*="空目录"]');
   assert.equal(folderInput.value, '');
-  assert.equal(form.querySelector('input[type=checkbox]').checked, false);
+  const permission = form.querySelector('[aria-label="Codex 权限"]');
+  assert.equal(permission.value, 'full'); assert.equal(permission.options.length, 3);
+  assert.equal(form.querySelector('input[type=checkbox]'), null);
   for (const item of models) {
     changeInput(choice, item.value);
     await wait(() => choice.value === item.value && item.supportedReasoningEfforts.every(level =>
@@ -56,10 +57,7 @@ service.rpc.call = async (method, params, ...args) => {
   }
   changeInput(folderInput, folder); await pause(60); assert.equal(folderInput.value, folder);
   click(form, '清空'); await pause(60); assert.equal(folderInput.value, '');
-  changeInput(folderInput, root); changeInput(form.querySelector('textarea'), 'Never send');
-  await pause(80); click(form, '创建并发送');
-  await wait(() => currentModal()?.textContent.includes('工作区与笔记库重叠'), 'vault overlap warning');
-  await modalButton('取消'); await wait(() => currentModal()?.contains(form), 'composer retained');
+  changeInput(permission, 'auto'); await pause(90); assert.equal(permission.value, 'auto');
   click(form, '取消'); await wait(() => !currentModal(), 'composer cancelled');
   assert.equal(board.doc.nodes.length, 0);
   const node = await board.create({ title: '审批演练' });
@@ -67,16 +65,16 @@ service.rpc.call = async (method, params, ...args) => {
   const approve = () => plugin.questions.approve({ kind: 'command', detail: 'synthetic · no execution', cwd: folder }, controller.signal, node);
   const rejected = approve(); await modalButton('拒绝'); assert.equal(await rejected, false);
   const allowed = approve(); await modalButton('仅允许这次'); assert.equal(await allowed, true);
-  const aborted = approve(); await wait(() => currentModal()?.textContent.includes('一次性工具审批'), 'approval again');
+  const aborted = approve(); await wait(() => currentModal()?.textContent.includes('Codex 请求批准'), 'approval again');
   controller.abort(); assert.equal(await aborted, false);
   assert.equal(checks.length, 0);
-  result.controls = { workspaceCleared: true, vaultWarningCancelled: true, modelChoices: models.length, simulatedApprovalDecisions: [false, true, false] };
-  step('model picker, work directory, overlap cancellation and one-time approval dialogs');
+  result.controls = { workspaceCleared: true, permissionSwitched: true, modelChoices: models.length, simulatedApprovalDecisions: [false, true, false] };
+  step('model picker, work directory, permission switch and one-time approval dialogs');
 }
-for (const [idx, model] of models.entries()) {
+for (const [idx, model] of [models[0],models.at(-1),models[0]].entries()) {
   const controller = new AbortController(); let checked = false;
   const request = { id: crypto.randomUUID(), text: 'not sent', model: model.value,
-    effort: model.defaultReasoningEffort || model.supportedReasoningEfforts[0], tools: !!idx, workspace: idx ? folder : '' };
+    effort: model.defaultReasoningEffort || model.supportedReasoningEfforts[0], permission: ['full','ask','auto'][idx], workspace: idx ? folder : '' };
   await assert.rejects(service.run(request, { signal: controller.signal, approve: async () => false, emit() {},
     verified(session) { assert.equal(session.cwd, request.workspace || service.scratch); checked = true; controller.abort(); } }));
   assert.ok(checked, 'verified before sending');

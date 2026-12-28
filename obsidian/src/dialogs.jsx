@@ -61,12 +61,14 @@ export const inputDialog = (plugin, title, label, initial = '', button = '确定
 
 export async function approve(plugin, detail, signal, node) {
   const name = plugin.notes.lookup(node).entry?.title || node.path;
-  const answer = await dialog(plugin, '一次性工具审批', close => <>
-    <p><strong>{name}</strong> 请求{detail.kind === 'file' ? '修改文件' : '执行命令'}。仅允许当前这一次操作。</p>
+  const turn = detail.kind === 'permissions';
+  const action = { file: '修改文件', command: '执行命令', network: '访问网络', permissions: '增加权限' }[detail.kind];
+  const answer = await dialog(plugin, 'Codex 请求批准', close => <>
+    <p><strong>{name}</strong> 请求{action}。{turn ? '批准后仅在当前轮次生效。' : '批准后仅对本次操作生效。'}</p>
     {detail.reason && <p>{detail.reason}</p>}
     <pre>{detail.detail}</pre><small>工作目录　{detail.cwd}</small>
     <div className="wendaflow-actions"><button autoFocus onClick={() => close(false)}>拒绝</button>
-      <button className="mod-warning" onClick={() => close(true)}>仅允许这次</button></div></>, { signal });
+      <button className="mod-warning" onClick={() => close(true)}>{turn ? '允许本轮' : '仅允许这次'}</button></div></>, { signal });
   return !signal.aborted && answer === true;
 }
 
@@ -81,7 +83,7 @@ export async function askDelete(plugin, board, ids = null) {
         {plan.names.map((v, i) => <div key={i}>{v}</div>)}
         {plan.targets.map(t => <div key={t.noteId}><code>{t.path}</code>{t.reason && <small>　跳过 · {t.reason}</small>}</div>)}
       </div>
-      <label className="wendaflow-check"><input type="checkbox" name="trash" defaultChecked={false}/>同时将关联笔记移至回收站</label>
+      <label className="wendaflow-check"><input type="checkbox" name="trash" defaultChecked={!plan.whole && plan.ids.length === 1}/>同时将关联笔记移至回收站</label>
       <small>附件、共享笔记和原生会话始终保留。</small>
       <Controls close={close} danger action={plan.whole ? '删除画布' : '删除所选节点'}/>
     </form>);
