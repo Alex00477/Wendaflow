@@ -36,10 +36,10 @@ const verifyDiagram = async node => {
 };
 const beforeDrop = await verifyDiagram(source);
 await picture('inline-diagram');
-const transfer = new DataTransfer();
-imageFor(source).dispatchEvent(new DragEvent('dragstart', { dataTransfer: transfer, bubbles: true, cancelable: true }));
 const stage = dHost.querySelector('.wendaflow-stage'), bounds = stage.getBoundingClientRect();
-stage.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true, clientX: bounds.right - 220, clientY: bounds.top + 285 }));
+const handle = diagramEl(source).querySelector('[data-wf-handle]');
+for (const type of ['pointerdown', 'pointermove', 'pointerup']) handle.dispatchEvent(new PointerEvent(type, {
+  pointerId: 1, bubbles: true, cancelable: true, clientX: type === 'pointerdown' ? 60 : bounds.right - 220, clientY: bounds.top + 285 }));
 await wait(() => diagramBoard.doc.nodes.length === 2, 'independent diagram card');
 const detached = diagramBoard.doc.nodes[1];
 assert.equal(detached.type, 'diagram');

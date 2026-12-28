@@ -25,7 +25,7 @@
   const interrupted = await select();
   const create = vault.create;
   vault.create = function(p, ...args) {
-    if (p.endsWith('/后续问题.md')) return Promise.reject(Error('simulated interruption'));
+    if (p.endsWith(' - 0 - 后续问题.md')) return Promise.reject(Error('simulated interruption'));
     return create.call(this, p, ...args);
   };
   click(interrupted.modal, '确认导入');

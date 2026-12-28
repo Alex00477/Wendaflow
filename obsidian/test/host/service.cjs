@@ -14,7 +14,7 @@ const view = await plugin.openBoard(board.file);
 assert.equal(first, service.child);
 const commands = () => Object.keys(app.commands.commands).filter(k => k.startsWith('wendaflow:')).sort();
 const before = commands();
-assert.equal(before.length, 6);
+assert.equal(before.length, 8);
 step('two boards share a private child, model count ' + modelCount);
 // Use real native startup for two model IDs and workspaces. Stop immediately
 // before turn/start. The host's RPC trace never records credentials or text.
@@ -40,7 +40,7 @@ service.rpc.call = async (method, params, ...args) => {
   click(view.contentEl, '新建第一个问题');
   await wait(() => currentModal()?.querySelector('.wendaflow-composer'), 'composer');
   const form = currentModal().querySelector('form');
-  const [choice, effort] = form.querySelectorAll('select');
+  const [choice, effort] = form.querySelectorAll('.wendaflow-fields select');
   const folderInput = form.querySelector('[placeholder*="空目录"]');
   assert.equal(folderInput.value, '');
   const permission = form.querySelector('[aria-label="Codex 权限"]');
@@ -90,10 +90,10 @@ if (liveDir) {
   const records = path.join(liveDir, 'home', '.wendaflow-obsidian');
   const ledger = JSON.parse(fs.readFileSync(path.join(records, fs.readdirSync(records)[0], 'sessions-v1.json')));
   const copies = Object.values(ledger.cards).filter(c => c.phase === 'saved');
-  assert.equal(copies.length, 3);
+  assert.equal(copies.length, 4);
   const [parent, a, b] = copies;
   assert.deepEqual(a.base, parent.head); assert.deepEqual(b.base, parent.head);
-  assert.equal(new Set(copies.map(c => c.head.threadId)).size, 3);
+  assert.equal(new Set(copies.map(c => c.head.threadId)).size, 4);
   // Explicit opt-in. The same normal fork used by the plugin (including
   // returned history) creates two native test threads, never a provider turn.
   if (process.env.WF_VERIFY_FORKS === '1') {

@@ -20,7 +20,7 @@
     const modal = currentModal();
     assert.ok(modal.textContent.includes(label));
     assert.ok(modal.textContent.includes(count + ' 个节点'));
-    assert.ok(!modal.querySelector('input[name=trash]').checked);
+    assert.equal(modal.querySelector('input[name=trash]').checked, label === '删除所选节点' && count === 1);
     return modal;
   };
   const noModal = () => wait(() => !currentModal(), 'close modal');
@@ -104,6 +104,7 @@
   click(canceled, '取消'); await noModal();
   assert.equal(test.doc.nodes.length, before);
   const byContext = await remove([parent], true);
+  byContext.querySelector('input[name=trash]').click();
   click(byContext, '删除所选节点');
   await wait(() => !test.node(parent.id), 'default detach');
   assert.equal(test.node(child.id).parentId, undefined);

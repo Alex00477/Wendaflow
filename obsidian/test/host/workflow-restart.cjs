@@ -1,0 +1,16 @@
+const { file, draft } = JSON.parse(fs.readFileSync(path.join(root,'flow.json')));
+const pane = await plugin.openBoard(app.vault.getFileByPath(file));
+await wait(() => pane.locate, 'view'); pane.locate(draft);
+const title = () => pane.contentEl.querySelector('[data-node-id="'+draft+'"] header strong');
+await wait(() => title()?.textContent === '异步摘要','summary after restart');
+assert.equal(pane.board.doc.nodes[0].summary,'树干内容');
+assert.ok(pane.board.node(draft).path.endsWith('/新画布 - 1 - 异步摘要.md'));
+assert.equal(pane.board.card(draft).prefix,'副本正文\n\n第二段');
+assert.equal(plugin.settings.presets[0].body,'我的预制');
+click(title().closest('article'),'继续填写草稿');
+await wait(() => currentModal()?.querySelector('.wendaflow-reference'), 'quote restored');
+const form = currentModal();
+changeInput(form.querySelector('[aria-label="预制 prompt"]'),plugin.settings.presets[0].id); await pause(120);
+click(form,'删除'); await modalButton('确认删除'); await wait(() => plugin.settings.presets.length === 0,'delete preset'); await plugin.saves;
+assert.equal((await plugin.loadData()).presets.length,0);
+result.reopen = { title:true, filename:true, frozenPrefix:true, quote:true, presetDeleted:true };

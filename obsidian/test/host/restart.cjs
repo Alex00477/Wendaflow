@@ -32,7 +32,7 @@ const box = clean.match(/viewBox="([^"]+)/)[1].split(' ').map(Number);
 assert.deepEqual(box, snapshot.bounds);
 assert.ok(clean.includes('末节点') && clean.includes('marker-end') && !clean.includes('<script'));
 await picture('restored');
-assert.equal(Object.keys(app.commands.commands).filter(id => id.startsWith('wendaflow:')).length, 6);
+assert.equal(Object.keys(app.commands.commands).filter(id => id.startsWith('wendaflow:')).length, 8);
 assert.ok(!service.child);
 result.restart = { tabs: true, last: true, viewport: true, nestedFold: true, noteMapping: true, duplicateNotes: false, diagramBounds: box };
 step('restarted process restored views, viewport, nested folding, mapped edits and diagram');

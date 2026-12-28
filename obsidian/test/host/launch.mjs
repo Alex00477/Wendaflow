@@ -35,11 +35,11 @@ cpSync(appPath, appCopy);
 const profile = await launcher.setupConfigDir({ appVersion: version, installerVersion: version, appPath: appCopy, vault });
 save(join(vault, '.obsidian', 'community-plugins.json'), probe ? ['wendaflow-test'] : ['wendaflow', 'wendaflow-test']);
 save(join(harness, 'manifest.json'), { id: 'wendaflow-test', name: 'Wendaflow lab', version: '1.0.0', minAppVersion: '1.8.0', author: 'Lab', description: 'Isolated integration checks', isDesktopOnly: true });
-if (!probe) cpSync(resolve(dir, '../../../release/wendaflow'), join(plugins, 'wendaflow'), { recursive: true });
+if (!probe) cpSync(process.env.WENDAFLOW_PACKAGE_DIR || resolve(dir, '../../../release/wendaflow'), join(plugins, 'wendaflow'), { recursive: true });
 const serviceOnly = process.argv.includes('--service');
 const live = serviceOnly || process.argv.includes('--real-cli');
 if (live && !existsSync(process.env.CODEX_CLI_PATH || '')) throw Error('Real CLI checks require an explicit CODEX_CLI_PATH.');
-const scripts = serviceOnly ? ['service'] : live ? ['cli'] : process.argv.includes('--interaction') ? ['interaction'] : process.argv.includes('--vault') ? ['vault'] :
+const scripts = process.argv.includes('--workflow') ? ['workflow'] : process.argv.includes('--features') ? ['features'] : serviceOnly ? ['service'] : live ? ['cli'] : process.argv.includes('--interaction') ? ['interaction'] : process.argv.includes('--vault') ? ['vault'] :
   process.argv.includes('--import') ? ['import'] : ['editor', 'graph', 'diagrams', 'vault', 'import', 'checkpoint'];
 if (scripts.includes('import')) writeFileSync(join(root, 'sample.zip'), await samplePackage());
 const source = key => readFileSync(join(dir, key + '.cjs'), 'utf8');
@@ -81,4 +81,5 @@ async function launchSuite(suite, filename) {
   }
 }
 await launchSuite(scripts, 'result.json');
+if (!process.exitCode && scripts.includes('workflow')) await launchSuite(['workflow-restart'], 'restart.json');
 if (!probe && !process.exitCode && scripts.includes('checkpoint')) await launchSuite(['restart'], 'restart.json');
