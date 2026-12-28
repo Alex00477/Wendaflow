@@ -53,7 +53,10 @@ export async function lab(t) {
   const vault = new FakeVault(), leaves = [];
   const dir = await mkdtemp(join(tmpdir(), 'wf-lab-'));
   const settings = { folder: 'Wendaflow' };
-  const app = { vault, metadataCache: {
+  const app = { vault, fileManager: { async renameFile(file, dest) {
+    if (vault.failed.has(dest) || vault.files.has(dest)) throw Error('rename conflict');
+    vault.move(file, dest);
+  } }, metadataCache: {
     getFileCache: file => ({ frontmatter: { 'wf-id': noteInfo(file.raw).id } }),
     getFirstLinkpathDest: value => vault.getFiles().find(f => f.basename === value || f.path === value + '.md'),
     fileToLinktext: file => file.basename,

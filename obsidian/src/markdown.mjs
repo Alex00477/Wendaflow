@@ -73,7 +73,7 @@ export function makeNote(id, type, title, content = '', state = STATES[0]) {
   return lines.join('\n');
 }
 
-export const firstTitle = (prompt, type) => safeName(prompt, type === 'diagram' ? '独立图表' : type === 'thought' ? '随想' : '空白问题');
+export const firstTitle = (prompt, type) => safeName(prompt, type === 'diagram' ? '独立图表' : type === 'thought' ? '文本节点' : '空白问题');
 export const marker = requestId => '%% wendaflow-answer ' + requestId + ' %%';
 export function appendAnswer(raw, pending) {
   if (noteInfo(raw).id !== pending.noteId) throw Error('笔记标识已变化，未追加回答。');

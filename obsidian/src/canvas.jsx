@@ -1,13 +1,14 @@
+import { displayTitle } from './summary.mjs';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark } from '../../src/components/BrandMark.jsx';
 import { AppIcon } from '../../src/components/icons.jsx';
 import { viewportTransform } from '../../src/canvas/camera.mjs';
 import { cameraBounds, cardsInView } from '../../src/canvas/visibility.mjs';
-import { DIAGRAM_DRAG_MIME, diagramDropPosition, isDiagramDrag, parseDiagramDragPayload } from '../../src/canvas/diagram-drag.mjs';
+import { diagramDropPosition } from '../../src/canvas/diagram-drag.mjs';
 import { Card, menuAt } from './card.jsx';
 import { askDelete, attempt, confirmAction, dialog, inputDialog, library, statusDialog, tell, useStore } from './dialogs.jsx';
+import { noteCopy } from './inputs.jsx';
 import { compose } from './composer.jsx';
-import { SOURCE_MIME } from './render.jsx';
 import { clamp, edgeColor, edgePath, frame, overlaps, rect, tidy, tree, zoomAt } from './graph.mjs';
 import { fence } from './import.mjs';
 
@@ -128,7 +129,8 @@ export function Canvas({ plugin, board, view }) {
       board.history.begin(board.doc.nodes);
     } else if (!multi) setSelected(new Set());
     drag.current = { action, node, point, world: world(point), moving, graph, camera, id: e.pointerId };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const capture = action === 'move' ? e.target : e.currentTarget;
+    if (e.isTrusted) capture.setPointerCapture?.(e.pointerId);
   }
   function move(e) {
     const start = drag.current;
@@ -167,30 +169,44 @@ export function Canvas({ plugin, board, view }) {
   const ask = opts => compose(plugin, board, opts, focus);
   async function create(type, position = center()) {
     const x = position.x - 176, y = position.y - 96;
-    if (type === 'conversation') return ask({ x, y });
-    const group = type === 'group';
-    const title = await inputDialog(plugin, group ? '新建分组框' : '新建随想', group ? '分组名称' : '笔记标题', group ? '分组' : '随想', '创建');
-    if (!title) return;
-    const n = await board.create({ type, title, x, y, ...(group ? { width: 640, height: 400 } : {}) });
-    focus(n.id);
-    if (!group) await plugin.notes.open(n);
+    if (type !== 'group') return ask({ x, y, asText: type === 'thought' });
+    const title = await inputDialog(plugin, '新建分组框', '分组名称', '分组', '创建');
+    if (title) focus((await board.create({ type, title, x, y, width: 640, height: 400 })).id);
   }
-  const detach = async (language, source, position) => {
+  const detach = async (language, source, id, point) => {
+    const node = board.node(id);
+    if (!node || !stage.current) return;
+    const position = point ? diagramDropPosition({ ...point, rect: stage.current.getBoundingClientRect(),
+      viewport: board.doc.viewport, width: 580, height: 420 }) : { x: node.x + node.width + 132, y: node.y };
+    if (!position) return;
     if (!source || !['svg', 'mermaid'].includes(language)) throw Error('无法读取图表源码。');
     const n = await board.create({ type: 'diagram', title: language === 'svg' ? 'SVG 图表' : 'Mermaid 图表', content: fence(language, source),
       ...position, width: 580, height: 420 });
     focus(n.id);
   };
+  function draggedNotes(transfer) {
+    const source = plugin.app.dragManager?.draggable;
+    const files = source?.files || (source?.file ? [source.file] : []);
+    const valid = files.filter(f => f?.extension === 'md' && plugin.app.vault.getFileByPath(f.path) === f);
+    if (valid.length) return valid;
+    const value = transfer.getData('text/plain').trim();
+    const link = /^!?\[\[([^|#\]]+)(?:\|[^\]]*)?\]\]$/.exec(value)?.[1];
+    const file = link ? plugin.app.metadataCache.getFirstLinkpathDest(link, board.file.path) : plugin.app.vault.getFileByPath(value);
+    return file?.extension === 'md' ? [file] : [];
+  }
   function drop(e) {
-    if (!isDiagramDrag(e.dataTransfer)) return;
+    if (!canEdit) return;
+    const files = draggedNotes(e.dataTransfer);
+    if (!files.length) return;
     e.preventDefault(); e.stopPropagation();
-    const data = parseDiagramDragPayload(e.dataTransfer.getData(DIAGRAM_DRAG_MIME));
-    if (!data) { tell('无法读取图表。'); return; }
-    const position = diagramDropPosition({ clientX: e.clientX, clientY: e.clientY, rect: stage.current.getBoundingClientRect(),
-      viewport: camera, width: 580, height: 420 });
-    let original;
-    try { original = JSON.parse(e.dataTransfer.getData(SOURCE_MIME)); } catch { /* Legacy web drag payload. */ }
-    if (position) attempt(() => detach(original?.language || 'svg', original?.source || data.svg, position))();
+    const { x, y } = world(screen(e.clientX, e.clientY));
+    attempt(async () => {
+      for (const [i, file] of files.entries()) {
+        const content = await noteCopy(plugin.app, file);
+        const copy = await board.create({ type: 'thought', title: file.basename, content, x, y: y + i * 260 });
+        focus(copy.id);
+      }
+    })();
   }
   async function renameGroup(n) {
     const label = await inputDialog(plugin, '重命名分组', '分组名称', n.label);
@@ -199,7 +215,7 @@ export function Canvas({ plugin, board, view }) {
   async function locate() {
     function Search({ close }) {
       const [query, setQuery] = useState('');
-      const matches = nodes.map(n => ({ n, label: n.label || plugin.notes.lookup(n).entry?.title || n.path }))
+      const matches = nodes.map(n => ({ n, label: displayTitle(n, plugin.notes.lookup(n).entry) }))
         .filter(item => item.label.toLowerCase().includes(query.toLowerCase()));
       return <><input autoFocus type="search" placeholder="搜索卡片标题" value={query} onChange={e => setQuery(e.target.value)}/>
         {!matches.length && <p>没有匹配节点。</p>}
@@ -234,7 +250,7 @@ export function Canvas({ plugin, board, view }) {
     };
     if (fn) { e.preventDefault(); e.stopPropagation(); attempt(fn)(); }
   }
-  const createItems = p => [['新建问题', 'message-square-plus', () => create('conversation', p)], ['新建随想', 'file-plus', () => create('thought', p)],
+  const createItems = p => [['新建问题', 'message-square-plus', () => create('conversation', p)], ['新建文本节点', 'file-plus', () => create('thought', p)],
     ['新建分组框', 'group', () => create('group', p)]];
   const actions = { begin, select, measure, remove, compose: ask, detach, renameGroup };
   return <div className="wendaflow-shell">
@@ -247,6 +263,13 @@ export function Canvas({ plugin, board, view }) {
       <IconButton title="撤销" icon="undo" disabled={!canEdit || !board.history.past.length} onClick={() => board.undo()}/>
       <IconButton title="重做" icon="redo" disabled={!canEdit || !board.history.future.length} onClick={() => board.redo()}/>
       <IconButton title="更多画布操作" onClick={e => menuAt(e, [['新建画布', 'plus', () => plugin.newBoard()],
+        ['重命名画布', 'pencil', async () => {
+          const name = await inputDialog(plugin, '重命名画布', '同步重命名画布及独占笔记，按本库链接设置更新链接。共享笔记保留原名。', board.doc.name);
+          if (name) {
+            const failed = await board.rename(name);
+            if (failed.length) tell('有 ' + failed.length + ' 篇笔记未同步，请检查共享或失联后用相同名称重试。' + failed.slice(0, 3).join('、'));
+          }
+        }],
         ['导入副本…', 'import', () => plugin.import()], ['另存画布副本', 'copy', () => plugin.saveCopy(board)],
         ['保存画布', 'save', () => board.flush()], ['恢复记录', 'history', () => plugin.recovery()], '-',
         ['删除画布…', 'trash-2', () => askDelete(plugin, board), true]])}>•••</IconButton>
@@ -262,7 +285,7 @@ export function Canvas({ plugin, board, view }) {
         menuAt(e, createItems(world(screen(e.clientX, e.clientY))));
       }} onDoubleClick={e => {
         if (e.target === stage.current) attempt(() => create('conversation', world(screen(e.clientX, e.clientY))))();
-      }} onDragOver={e => { if (isDiagramDrag(e.dataTransfer)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; } }} onDrop={drop}>
+      }} onDragOver={e => { if (plugin.app.dragManager?.draggable || e.dataTransfer.types.includes('text/plain')) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; } }} onDrop={drop}>
       <div className="wendaflow-world" style={{ transform: viewportTransform(camera) }}>
         <Connections graph={graph} nodes={visible} selected={picked}/>
         {mounted.map(n => <Card key={n.id} plugin={plugin} board={board} n={n} revision={revision} selected={picked.has(n.id)}

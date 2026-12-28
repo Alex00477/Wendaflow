@@ -1,6 +1,8 @@
 import { NodeHistory } from '../../src/canvas/history.mjs';
-import { decode, encode, newCanvas, uid, dirname, inDir, safeName, vaultPath, frozenPoint } from './document.mjs';
-import { firstTitle, makeNote, setProperty } from './markdown.mjs';
+import { decode, encode, newCanvas, uid, dirname, inDir, safeName, vaultPath, nextRoute, frozenPoint } from './document.mjs';
+import { references } from './deletion.mjs';
+import { cardName, displayTitle, shortText, summarize } from './summary.mjs';
+import { firstTitle, noteInfo, makeNote, setProperty } from './markdown.mjs';
 import { tree, placeNode, removeNodes, measuredLayout } from './graph.mjs';
 import { Observable, Serial, cardKey } from './local.mjs';
 import { ensureFolder, freePath } from './notes.mjs';
@@ -121,28 +123,136 @@ export class Board extends Observable {
     });
     if (changed) this.update({ nodes });
   }
-  create({ type = 'conversation', parentId, kind, title = '', question = '', content = '', x = 0, y = 0, width, height, base }) {
+  inherited(parent) {
+    let n = parent;
+    while (n?.type === 'thought' && !this.card(n.id)) n = this.node(n.parentId);
+    return n ? frozenPoint(this.card(n.id)) : null;
+  }
+  async textChain(parent) {
+    const parts = [];
+    for (let n = parent; n?.type === 'thought'; n = this.node(n.parentId)) {
+      const entry = await this.hub.notes.require(n);
+      const body = entry.body.replace(/^# [^\n]*\r?\n/, '').trim();
+      if (body) parts.unshift(body);
+    }
+    return parts.join('\n\n');
+  }
+  create({ type = 'conversation', parentId, kind, title = '', question = '', quote = '', content = '', x = 0, y = 0, width, height, base }) {
     this.assertLive();
     const parent = this.node(parentId);
     if (parentId && (!parent || !['continue', 'branch'].includes(kind))) throw Error('父节点已移除。');
-    const inherited = parent ? (base === undefined ? frozenPoint(this.card(parentId)) : frozenPoint({ base })) : null;
+    const inherited = parent ? (base === undefined ? this.inherited(parent) : frozenPoint({ base })) : null;
     return this.hub.structure.run(async () => {
       this.assertLive();
       if (parent && !this.node(parent.id)) throw Error('父节点已移除。');
       const id = uid(), noteId = uid();
-      const label = firstTitle(title || question, type);
+      const label = firstTitle(title || question || (type === 'thought' ? content : ''), type);
+      const counters = { ...this.doc.counters };
       const n = { id, type, x, y, width: width || (type === 'diagram' ? 580 : 352),
         ...(height ? { height } : {}), ...(parent ? { parentId, edgeKind: kind } : {}) };
       if (type === 'group') n.label = label;
       else {
-        if (type === 'conversation') await this.hub.journal.set(this.id, id, { noteId, base: inherited, draft: question, phase: 'empty' });
-        const entry = await this.hub.notes.create(dirname(this.file.path), label, makeNote(noteId, type, label, content));
+        n.route = nextRoute(counters, parent, kind);
+        n.summary = type === 'conversation' && question && !title ? shortText(question) : shortText(label);
+        const filename = cardName(this.doc.name, n.route, n.summary);
+        if (type === 'conversation') {
+          if (!title) n.untitled = true;
+          const prefix = await this.textChain(parent);
+          await this.hub.journal.set(this.id, id, { noteId, base: inherited, prefix, draft: question, quote, phase: 'empty' });
+        } else if (type === 'thought') {
+          await this.hub.journal.set(this.id, id, { noteId, base: inherited, phase: 'text' });
+        }
+        const entry = await this.hub.notes.create(dirname(this.file.path), filename,
+          makeNote(noteId, type, n.summary, content));
         n.noteId = noteId; n.path = entry.path;
       }
+      this.update({ counters });
       const placed = placeNode(this.doc.nodes, n);
       this.change(nodes => [...nodes.map(old => old.id === parentId && kind === 'branch' && old.folded ? { ...old, folded: false } : old), placed]);
       await this.flush();
       return placed;
+    });
+  }
+  async renameNote(n, summary, refs) {
+    const { app, notes, vault } = this.hub;
+    if (refs.incomplete || refs.shared.has(n.noteId)) throw Error('笔记共享或无法核实，已保留原名。');
+    const { file } = await notes.require(n);
+    this.assertLive();
+    if (this.node(n.id)?.noteId !== n.noteId) throw Error('节点已改变。');
+    const old = file.path, dir = dirname(old), label = cardName(this.doc.name, n.route, summary);
+    if (file.basename !== label && !(file.basename.startsWith(label + ' ') && /^\d+$/.test(file.basename.slice(label.length + 1)))) {
+      const dest = freePath(vault, dir, label, '.md');
+      if (vault.getAbstractFileByPath(dest) || vault.getFileByPath(old) !== file) throw Error('目标已改变。');
+      try { await app.fileManager.renameFile(file, dest); }
+      finally {
+        if (old !== file.path) { notes.forget(old); await notes.refresh(file, true); this.syncPaths(); }
+      }
+      if (file.path !== dest) throw Error('笔记改名未完成。');
+    }
+    const oldTitle = n.summary;
+    this.patch(n.id, { path: file.path, summary, untitled: false }, false);
+    // The filename and identity are already committed. Preserve divergent
+    // editor contents and avoid treating an optional heading edit as a rename failure.
+    if (oldTitle && oldTitle !== summary) await notes.mutate(n, raw => {
+      const { front, body } = noteInfo(raw);
+      return body.split(/\r?\n/, 1)[0] === '# ' + oldTitle ? front + '# ' + summary + body.slice(oldTitle.length + 2) : raw;
+    }).catch(() => {});
+  }
+  async titleQuestion(node, question) {
+    const original = this.node(node.id);
+    if (!original || (!original.untitled && original.summary)) return;
+    const local = shortText(question), config = this.hub.settings.summary;
+    const apply = (summary, refresh) => this.hub.structure.run(async () => {
+      const n = this.node(node.id);
+      if (n?.noteId !== node.noteId || (refresh ? n.summary !== local || n.untitled : !n.untitled && n.summary)) return false;
+      if (n.summary === summary) this.patch(n.id, { untitled: false }, false);
+      else {
+        try { await this.renameNote(n, summary, await references(this.hub, this.file, new Set([n.id]))); }
+        catch {
+          // A missing or shared file must not discard the selected title. A
+          // later rename to the same board name can retry the pending filename.
+          if (this.node(n.id)?.noteId !== n.noteId) return false;
+          this.patch(n.id, { summary, untitled: false }, false);
+          this.hub.warn?.('已更新标题。请核对关联后使用「重命名画布」重试同步笔记名。');
+        }
+      }
+      await this.flush();
+      return true;
+    });
+    if (await apply(local, false) && config?.enabled === true) {
+      void summarize(question, config, this.hub.app.secretStorage).then(summary => {
+        if (summary !== local && !this.hub.closed && !this.deleted) return apply(summary, true);
+      }).catch(() => this.hub.warn?.('第三方摘要未能同步到笔记，请核对关联。'));
+    }
+  }
+  rename(value) {
+    return this.hub.structure.run(async () => {
+      this.assertLive(); await this.flush();
+      const name = safeName(value, '未命名画布'), { app, vault } = this.hub;
+      const refs = await references(this.hub, this.file, new Set(this.doc.nodes.map(n => n.id)));
+      const old = this.file.path, dest = inDir(dirname(old), name + '.wflow');
+      if (await vault.read(this.file) !== this.raw) throw Error('画布已在别处修改，请重新载入。');
+      if (old !== dest) {
+        if (vault.getAllLoadedFiles().some(f => f.path.toLowerCase() === dest.toLowerCase())) throw Error('已有同名画布或仅大小写不同，请换一个名称。');
+        await app.fileManager.renameFile(this.file, dest);
+        if (this.file.path !== dest) throw Error('画布文件改名未完成。');
+      }
+      this.update({ name }); await this.flush();
+      const failed = [], counts = new Map();
+      for (const n of this.doc.nodes) counts.set(n.noteId, (counts.get(n.noteId) || 0) + 1);
+      for (const n of this.doc.nodes) {
+        if (!n.noteId) continue;
+        try {
+          if (counts.get(n.noteId) > 1) throw Error('共享笔记');
+          const untitled = n.untitled || (!n.summary && this.card(n.id)?.phase === 'empty');
+          const summary = n.summary || displayTitle(n, await this.hub.notes.require(n));
+          await this.renameNote(n, summary, refs);
+          if (untitled) this.patch(n.id, { untitled }, false);
+        } catch { failed.push(n.path); }
+      }
+      this.history = new NodeHistory();
+      await this.resolveFiles(); await this.flush(); this.hub.changed();
+      return failed;
     });
   }
   async setState(id, state) {
@@ -226,7 +336,7 @@ export class Boards extends Observable {
       await ensureFolder(this.vault, inDir(folder, 'attachments'));
       const next = newCanvas(name);
       if (source) {
-        next.nodes = source.doc.nodes;
+        next.nodes = source.doc.nodes; next.counters = source.doc.counters;
         next.viewport = source.doc.viewport;
         await this.journal.transact(state => {
           for (const n of next.nodes) {

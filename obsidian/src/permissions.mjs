@@ -1,8 +1,8 @@
 import path from 'node:path';
 
 export const PERMISSIONS = {
-  ask: { label: '请求批准', desc: '工作区外的写入及被沙箱阻止的联网由你审批。' },
-  auto: { label: '帮我批准', desc: '由 Codex 自动审查需提权的操作，原生审查可放行或拒绝。' },
+  ask: { label: '请求批准', desc: '编辑工作区外文件或联网需请求批准，由 Codex 原生沙箱判定。' },
+  auto: { label: '帮我批准', desc: 'Codex 自动审查需要提权的操作。检测到风险时可拒绝或请求你批准。' },
   full: { label: '完全访问权限', desc: '允许 Codex 访问本机文件和网络，无沙箱或提升权限确认。' },
 };
 export const permissionValue = value => Object.hasOwn(PERMISSIONS, value) ? value : 'full';

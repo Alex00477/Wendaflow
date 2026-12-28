@@ -1,7 +1,7 @@
 {
   "id": "wendaflow",
   "name": "Wendaflow",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.8.0",
   "description": "在画布上继续或分支提问，双击卡片用原生编辑器整理 Markdown。",
   "author": "Wendaflow contributors",

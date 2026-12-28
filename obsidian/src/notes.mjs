@@ -16,7 +16,7 @@ export async function ensureFolder(vault, path) {
 }
 
 export function freePath(vault, folder, title, extension = '', reserved = []) {
-  const name = safeName(title);
+  const name = safeName(title, '未命名', extension === '.md' ? 242 : 56);
   const paths = new Set(vault.getAllLoadedFiles().map(f => f.path.toLowerCase()));
   for (const p of reserved) paths.add(p.toLowerCase());
   for (let i = 1; i < 100000; i++) {

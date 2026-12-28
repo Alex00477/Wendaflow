@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Component, MarkdownRenderer, loadMermaid } from 'obsidian';
+import { Component, MarkdownRenderer, MarkdownRenderChild, loadMermaid } from 'obsidian';
+import { createRoot } from 'react-dom/client';
+import { isId } from './document.mjs';
 import createPurify from 'dompurify';
 import { imageMarkup, measureDiagram } from '../../src/components/diagramBounds.mjs';
 import { getSvgIntrinsicSize, prepareDiagramSvg } from '../../src/components/mermaidMarkdown.mjs';
 import { normalizeStandaloneSvgs, sanitizeSvgMarkup } from '../../src/components/svgMarkdown.mjs';
 import { svgToDataUrl } from '../../src/components/svgDataUrl.mjs';
-import { startDiagramDrag } from '../../src/components/diagramDragSource.mjs';
 import { clamp } from './graph.mjs';
 
-export const SOURCE_MIME = 'application/x-wendaflow-diagram-source';
 const danger = /(?:javascript\s*:|@import|expression\s*\(|url\s*\(\s*(?!["']?#)|\\[\da-f]{1,6})/i;
 
 // Preserve Mermaid's generated styles and XHTML labels inside an inert image.
@@ -69,7 +69,7 @@ async function prepared(source, language) {
 function Diagram({ source, language, detach, standalone }) {
   const [diagram, setDiagram] = useState(null), [error, setError] = useState('');
   const [zoom, setZoom] = useState(1);
-  const viewport = useRef(null);
+  const viewport = useRef(null), press = useRef(null);
   useEffect(() => {
     let live = true;
     setError(''); setDiagram(null);
@@ -80,14 +80,37 @@ function Diagram({ source, language, detach, standalone }) {
   }, [source, language]);
   if (error) return <div className="wendaflow-warning">{error}</div>;
   if (!diagram) return <div className="wendaflow-muted">正在排版图表…</div>;
-  const drag = e => {
-    if (!startDiagramDrag(e, diagram)) return;
-    e.dataTransfer.setData(SOURCE_MIME, JSON.stringify({ language, source }));
+  // Pointer capture fixes the origin for the whole gesture. No diagram HTML
+  // drag payload can be started by a browser image or accepted from elsewhere.
+  const place = e => {
+    const start = press.current;
+    if (start?.id !== e.pointerId) return;
+    press.current = null;
+    if (!start.moved) return;
+    const stage = e.currentTarget.closest('.wendaflow-stage');
+    const box = stage?.getBoundingClientRect();
+    if (box && e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom) {
+      detach(language, source, { clientX: e.clientX, clientY: e.clientY });
+    }
   };
   const resize = value => setZoom(clamp(value, .01, 4));
   return <section className={'wendaflow-figure' + (standalone ? ' is-standalone' : '')} data-wf-control="diagram">
     <div className="wendaflow-figure-bar">
-      <button draggable onDragStart={drag} title="按住拖到画布空白处" onClick={() => detach(language, source)}>⠿ 独立成卡</button>
+      {detach && <button data-wf-handle="true" title="拖到画布空白处，或单击在右侧创建" draggable={false}
+        onPointerDown={e => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          press.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          if (e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
+        }} onPointerMove={e => {
+          const start = press.current;
+          if (start?.id === e.pointerId && Math.hypot(start.x - e.clientX, start.y - e.clientY) > 3) start.moved = true;
+        }} onPointerUp={e => {
+          if (press.current?.id !== e.pointerId) return;
+          if (!press.current.moved) detach(language, source);
+          place(e);
+        }} onLostPointerCapture={() => { press.current = null; }} onPointerCancel={() => { press.current = null; }}
+        onClick={e => { if (e.detail === 0) detach(language, source); }}>⠿ 独立成卡</button>}
       <span className="wendaflow-grow"/>
       <button onClick={() => resize(zoom / 1.35)} aria-label="缩小图表">−</button>
       <button onClick={() => resize(1)} title="原始大小">{Math.round(zoom * 100)}%</button>
@@ -95,7 +118,7 @@ function Diagram({ source, language, detach, standalone }) {
       <button onClick={() => resize(Math.min((viewport.current.clientWidth - 4) / diagram.width, 1))}>适宽</button>
     </div>
     <div className="wendaflow-figure-scroll" ref={viewport}>
-      <img alt={language + ' 图表'} draggable onDragStart={drag} src={diagram.url}
+      <img alt={language + ' 图表'} draggable={false} src={diagram.url}
         style={{ width: diagram.width * zoom, height: diagram.height * zoom }} />
     </div>
   </section>;
@@ -120,12 +143,56 @@ function blocks(markdown) {
   return parts;
 }
 
-function NativeText({ app, source, path }) {
+// Transform just linked notes and our own detached Markdown fragments. Do
+// not register a global SVG fence handler that steals unrelated code samples.
+function renderSvgs(app, el, path, context, detach, roots) {
+  function mount(target, source) {
+    const host = target.ownerDocument.createElement('div');
+    host.className = 'wendaflow-note-figure';
+    target.replaceWith(host);
+    const root = createRoot(host), child = new MarkdownRenderChild(host);
+    let live = true;
+    const cleanup = () => {
+      if (!live) return;
+      live = false; roots?.delete(cleanup); root.unmount();
+      if (roots && host.isConnected) host.replaceWith(target);
+    };
+    roots?.add(cleanup); child.register(cleanup);
+    context.addChild(child);
+    Promise.resolve(source).then(raw => {
+      if (live) root.render(<Diagram language="svg" source={raw} detach={detach}/>);
+    }).catch(() => { if (live) host.textContent = '无法读取 SVG 附件，请检查笔记中的链接。'; });
+  }
+  for (const code of el.querySelectorAll('pre > code.language-svg')) mount(code.parentElement, code.textContent);
+  for (const svg of el.querySelectorAll('svg:not(.svg-icon)')) {
+    if (!svg.closest('button,.math,.mermaid,pre,code,svg svg') && el.contains(svg)) mount(svg, svg.outerHTML);
+  }
+  for (const embed of el.querySelectorAll('.internal-embed[src]')) {
+    const link = embed.getAttribute('src').split(/[|#]/, 1)[0];
+    if (!/\.svg$/i.test(link)) continue;
+    const file = app.metadataCache.getFirstLinkpathDest(link, path);
+    if (file?.extension.toLowerCase() !== 'svg') continue;
+    // Read only resolved local SVG attachments. The original stays untouched.
+    mount(embed, app.vault.read(file));
+  }
+}
+
+export function registerNoteSvgs(plugin) {
+  const roots = new Set();
+  plugin.register(() => { for (const cleanup of roots) cleanup(); });
+  plugin.registerMarkdownPostProcessor((el, ctx) => {
+    if (!isId(ctx.frontmatter?.['wf-id']) && !plugin.notes.entries.has(ctx.sourcePath)) return;
+    if (el.closest('[data-wf-fragment]')) return;
+    renderSvgs(plugin.app, el, ctx.sourcePath, ctx, undefined, roots);
+  }, -100);
+}
+
+function NativeText({ app, source, path, detach }) {
   const host = useRef(null);
   useEffect(() => {
     const component = new Component(); component.load();
     const container = host.current, doc = container.ownerDocument, fragment = doc.createElement('div');
-    fragment.className = 'markdown-rendered';
+    fragment.className = 'markdown-rendered'; fragment.dataset.wfFragment = 'true';
     // Escape raw HTML before any host postprocessor runs. Preserve wiki links,
     // math, tables, callouts and local image/audio/PDF embeds.
     const clean = source.replace(/<(?!https?:\/\/)[!/?a-z][^>]*>/gi, s => s.replaceAll('<', '&lt;').replaceAll('>', '&gt;'))
@@ -141,6 +208,7 @@ function NativeText({ app, source, path }) {
       for (const anchor of fragment.querySelectorAll('a[href]')) {
         if (!anchor.classList.contains('internal-link') && !/^https?:|^mailto:/i.test(anchor.getAttribute('href'))) anchor.removeAttribute('href');
       }
+      renderSvgs(app, fragment, path, component, detach);
       container.replaceChildren(fragment);
     }).catch(() => { if (live) container.textContent = source; });
     return () => { live = false; component.unload(); container.replaceChildren(); };
@@ -159,5 +227,5 @@ export function NoteBody({ app, entry, detach, standalone, revision }) {
   if (!parts.some(p => p.source.trim())) return <p className="wendaflow-muted">双击编辑笔记</p>;
   return parts.map((part, i) => part.type === 'diagram' ? <Diagram key={i} {...part} detach={detach} standalone={standalone}/>
     : part.type === 'code' ? <pre key={i}><code className="wendaflow-code">{part.source}</code></pre>
-    : <NativeText key={i + '-' + revision} app={app} source={part.source} path={entry.path}/>);
+    : <NativeText key={i + '-' + revision} app={app} source={part.source} path={entry.path} detach={detach}/>);
 }

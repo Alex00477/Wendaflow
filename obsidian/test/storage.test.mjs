@@ -149,7 +149,7 @@ test('A10 read-only local candidates, explicit link insertion, duplicate suppres
   assert.deepEqual(await related(hub, unrelated), []); assert.equal(vault.writes.length, count);
   assert.equal(await insertLink(hub, file, matches[0]), true);
   assert.equal(await insertLink(hub, file, matches[0]), false);
-  assert.equal(file.raw.match(/\[\[变量\]\]/g).length, 1);
+  assert.equal(file.raw.match(/\[\[Lab - 0 - 变量\]\]/g).length, 1);
 });
 
 function fixture() {

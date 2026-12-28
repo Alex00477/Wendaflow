@@ -3,6 +3,7 @@ import { appendAnswer, marker, noteInfo } from './markdown.mjs';
 import { cardKey, Observable } from './local.mjs';
 import { diagnostic } from './service.mjs';
 
+const quoted = (quote, text) => quote ? '> ' + quote.replace(/\r?\n/g, '\n> ') + '\n\n' + text : text;
 const maySend = new Set(['empty', 'failed', 'cancelled', 'retry']);
 export const sendable = card => !!card && maySend.has(card.phase) && !card.head && !card.pending;
 export const pendingText = value => '## 问题\n' + value.question + '\n\n## 回答\n' + value.answer;
@@ -23,14 +24,14 @@ export class Questions extends Observable {
     const running = this.active.get(key), pending = this.results.get(key) || card?.pending;
     const phase = pending ? 'pending' : running ? 'sending' : card?.phase === 'sending' ? 'interrupted' : card?.phase || 'missing';
     return { card, phase, pending, running, saving: this.saving.has(key), message: this.issues.get(key) || card?.message,
-      canSend: !pending && !running && sendable(card) && card.noteId === node.noteId };
+      canSend: node.type === 'conversation' && !pending && !running && sendable(card) && card.noteId === node.noteId };
   }
-  async draft(board, node, text) {
+  async draft(board, node, text, quote) {
     const key = cardKey(board.id, node.id);
     if (this.active.has(key) || !sendable(board.card(node.id))) return;
-    await this.journal.set(board.id, node.id, card => sendable(card) ? { draft: text } : {});
+    await this.journal.set(board.id, node.id, card => sendable(card) ? { draft: text, quote: quote ?? card.quote } : {});
   }
-  async send(board, node, { text, model, effort, workspace = '', permission, attachments = [] }) {
+  async send(board, node, { text, model, effort, workspace = '', permission, quote = board.card(node.id)?.quote || '', attachments = [] }) {
     board.assertLive();
     const key = cardKey(board.id, node.id), { card, canSend } = this.info(board, node);
     if (node.type !== 'conversation' || !canSend || !text?.trim() || !model) throw Error('请检查问题、模型与卡片的首次发送状态。');
@@ -44,12 +45,15 @@ export class Questions extends Observable {
     };
     try {
       await this.hub.notes.require(node);
+      await board.titleQuestion(node, text).catch(() => this.hub.warn?.('笔记名未同步，请核对关联后使用「重命名画布」重试。'));
       await board.flush();
       if (board.node(node.id)?.noteId !== node.noteId) throw Error('卡片不再关联这篇笔记。');
-      await this.journal.set(board.id, node.id, { phase: 'sending', draft: text, message: '', inflight: { id } });
+      await this.journal.set(board.id, node.id, { phase: 'sending', draft: text, quote, message: '', inflight: { id } });
       started = true;
       controller.signal.throwIfAborted();
-      const result = await this.service.run({ id, text, model, effort, workspace, permission, attachments, base }, {
+      const question = quoted(quote, text);
+      const input = [card.prefix, question].filter(Boolean).join('\n\n');
+      const result = await this.service.run({ id, text: input, model, effort, workspace, permission, attachments, base }, {
         signal: controller.signal,
         verified: session => savePoint({ threadId: session.thread.id }),
         started: savePoint,
@@ -64,7 +68,7 @@ export class Questions extends Observable {
         },
         approve: detail => this.approve(detail, controller.signal, node),
       });
-      generated = { id, noteId: node.noteId, question: text, answer: result.text, head: frozenPoint(result) };
+      generated = { id, noteId: node.noteId, question, answer: result.text, head: frozenPoint(result) };
     } catch (error) {
       const interrupted = point?.threadId && (this.closed || (!controller.signal.aborted && /disconnect|timeout|中断|恢复文件/i.test(String(error))));
       const phase = interrupted ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'failed';
@@ -95,7 +99,7 @@ export class Questions extends Observable {
         return appendAnswer(raw, pending);
       });
       if (!saved.includes(marker(pending.id)) || noteInfo(saved).id !== pending.noteId) throw Error('保存尚未确认。');
-      await this.journal.set(board.id, node.id, { pending: null, phase: 'saved', draft: '', requestId: pending.id,
+      await this.journal.set(board.id, node.id, { pending: null, phase: 'saved', draft: '', quote: '', prefix: '', requestId: pending.id,
         head: pending.head, message: '', inflight: null });
       this.results.delete(key); this.issues.delete(key);
     } catch {
@@ -110,7 +114,7 @@ export class Questions extends Observable {
     const turn = await this.service.readTurn(card.inflight).catch(() => null);
     const answer = turn?.items?.filter(i => i.type === 'agentMessage').map(i => i.text).join('\n\n');
     if (!answer) throw Error('尚未发现可恢复的完整回答，请在 CLI 核对后重试。');
-    this.results.set(cardKey(board.id, node.id), { id: card.inflight.id, noteId: card.noteId, question: card.draft,
+    this.results.set(cardKey(board.id, node.id), { id: card.inflight.id, noteId: card.noteId, question: quoted(card.quote, card.draft),
       answer, head: frozenPoint({ head: card.inflight }) });
     await this.persist(board, node);
   }

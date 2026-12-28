@@ -7,8 +7,12 @@ import { Journal } from './local.mjs';
 import { Notes } from './notes.mjs';
 import { DesktopService } from './service.mjs';
 import { Questions } from './questions.mjs';
+import { endpoint } from './summary.mjs';
+import { compose } from './composer.jsx';
+import { menuAt } from './card.jsx';
+import { registerNoteSvgs } from './render.jsx';
 import { Canvas } from './canvas.jsx';
-import { approve, attempt, importDialog, inputDialog, library, messageOf, recovery, relatedDialog, tell } from './dialogs.jsx';
+import { approve, attempt, dialog, importDialog, inputDialog, library, messageOf, recovery, relatedDialog, tell } from './dialogs.jsx';
 
 const VIEW_TYPE = 'wendaflow-canvas';
 const defaults = { folder: DEFAULT_DIR, last: '', model: '', efforts: {}, cli: '', permission: 'full' };
@@ -83,6 +87,9 @@ class Preferences extends PluginSettingTab {
       for (const [title, copy] of [
         ['打开画布', '单击侧栏图标，或运行「打开 Wendaflow」。点画布名切换或导入画布。首次打开会自动连接本机 Codex CLI。'],
         ['在问题上继续', '点「＋ 新建」或双击空白处。每张问题卡首次发送一次，在卡片右侧的＋选择继续或分支。创建子卡时冻结父卡已完成的原生轮次。'],
+        ['文本和预制', '继续或分支后，点「文本节点」手输或搜索笔记。也可把本库笔记拖进画布。连续文本会自动用于下一张对话卡，预制可在输入框上方管理。'],
+        ['引用选文', '在卡内选文，或在对应笔记选文后右键，选引用并继续或引用并分支。发送前可移除引用。'],
+        ['文件与图表', '卡头只显示摘要。更多画布操作可重命名画布并更新独占笔记。拖图移动卡片，拖「独立成卡」创建图卡。阅读视图支持 SVG 图表缩放。'],
         ['整理笔记', '双击标题或正文，在相邻窗格编辑。点理解程度同步笔记属性。当前笔记可用「查看潜在关联节点」，只有点插入才会写入双链。'],
         ['操控画布', '拖动卡头移动，右下角调尺寸。滚轮缩放，拖空白处平移，Shift 拖动框选。Ctrl 或 ⌘ 加 Z 撤销，F 组合键定位，0 适应画布。'],
         ['保存与恢复', '每个画布目录包含 .wflow 文件、Markdown 和 attachments。笔记独立于 CLI。保存失败时在卡片查看并重试保存，或打开「恢复记录」。'],
@@ -111,6 +118,36 @@ class Preferences extends PluginSettingTab {
         if (plugin.settings.model && !plugin.service.models.some(m => m.value === plugin.settings.model)) d.addOption(plugin.settings.model, plugin.settings.model + ' · 未连接');
         d.setValue(plugin.settings.model).onChange(async value => { plugin.settings.model = value; await plugin.saveSettings(); });
       });
+    const original = plugin.settings.summary || {};
+    const config = { enabled: false, protocol: 'chat', address: '', model: '', ...original };
+    let key = '';
+    new Setting(el).setName('第三方标题摘要').setDesc('默认本机截断。开启并保存后，仅发送首问开头最多 512 个字符，包括插入输入框的预制内容。引用、文本链、笔记和附件不参与。失败时自动截断。')
+      .addToggle(t => t.setValue(config.enabled).onChange(v => { config.enabled = v; }));
+    new Setting(el).setName('摘要协议').addDropdown(d => d.addOptions({ chat: 'OpenAI Chat Completions', responses: 'OpenAI Responses', anthropic: 'Anthropic Messages' })
+      .setValue(config.protocol).onChange(v => { config.protocol = v; }));
+    new Setting(el).setName('服务地址').setDesc('HTTPS 基础地址或完整端点，本机回环地址可用 HTTP。更换端点请重新填写密钥。')
+      .addText(t => t.setValue(config.address).setPlaceholder('https://…/v1').onChange(v => { config.address = v.trim(); }));
+    new Setting(el).setName('摘要模型').addText(t => t.setValue(config.model).onChange(v => { config.model = v.trim(); }));
+    new Setting(el).setName('摘要密钥').setDesc('存入 Obsidian 密钥库。地址不变时留空沿用，使用无密钥服务可留空。')
+      .addText(t => { t.inputEl.type = 'password'; t.inputEl.autocomplete = 'new-password'; t.onChange(v => { key = v.trim(); }); })
+      .addButton(b => b.setButtonText('保存摘要设置').onClick(attempt(async () => {
+        if (config.enabled && (!config.address || !config.model)) throw Error('请填写摘要地址及模型。');
+        const target = config.address ? endpoint(config).href : '';
+        if (key && !target) throw Error('请先填写地址。');
+        const storage = plugin.app.secretStorage;
+        if (key && !storage) throw Error('当前 Obsidian 不支持密钥库，请升级后再配置密钥。');
+        let secret = original.target === target ? original.secret : undefined;
+        if (key) {
+          secret = 'wendaflow-' + crypto.randomUUID();
+          storage.setSecret(secret, key);
+          if (storage.getSecret(secret) !== key) throw Error('密钥保存失败。');
+        }
+        const { protocol, address, model, enabled } = config;
+        plugin.settings.summary = { enabled, protocol, address, model, target, secret };
+        try { await plugin.saveSettings(); }
+        catch { plugin.settings.summary = original; throw Error('摘要设置未保存，请重试。'); }
+        this.display(); tell('摘要设置已保存。');
+      })));
     new Setting(el).setName('本机恢复文件').setDesc('位于用户主目录 .wendaflow-obsidian 下，按笔记库隔离。包含未保存回答、原生轮次和删除清单，请勿同步给他人。')
       .addButton(b => b.setButtonText('恢复记录').onClick(attempt(() => recovery(plugin))));
   }
@@ -127,7 +164,9 @@ export default class Wendaflow extends Plugin {
     const { vault, metadataCache, workspace } = this.app;
     this.journal = await Journal.open(vault.adapter.getBasePath());
     this.notes = new Notes(this.app);
+    registerNoteSvgs(this);
     this.hub = new Boards(this.app, this.notes, this.journal, this.settings);
+    this.hub.warn = tell;
     this.service = new DesktopService(this.settings);
     this.questions = new Questions(this.hub, this.service, (info, signal, n) => approve(this, info, signal, n));
     this.registerView(VIEW_TYPE, leaf => new WendaflowView(leaf, this));
@@ -144,6 +183,33 @@ export default class Wendaflow extends Plugin {
       if (!checking) attempt(() => relatedDialog(this, file))();
       return true;
     } });
+    for (const [kind, name] of [['continue', '引用并继续'], ['branch', '引用并分支']]) {
+      this.addCommand({ id: 'quote-' + kind, name, editorCheckCallback: (checking, editor, info) => {
+        const quote = editor.getSelection().trim();
+        if (!quote || !this.notes.entries.has(info.file?.path)) return false;
+        if (!checking) attempt(() => this.quote(info.file, quote, kind))();
+        return true;
+      } });
+      this.registerEvent(workspace.on('editor-menu', (menu, editor, info) => {
+        const quote = editor.getSelection().trim();
+        if (quote && this.notes.entries.has(info.file?.path)) menu.addItem(item => item.setTitle(name).setIcon('quote')
+          .onClick(attempt(() => this.quote(info.file, quote, kind))));
+      }));
+    }
+    const enableReadingQuotes = doc => this.registerDomEvent(doc, 'contextmenu', e => {
+      const preview = e.target.closest?.('.markdown-preview-view');
+      if (!preview) return;
+      const selected = doc.getSelection();
+      if (!selected?.toString().trim() || !preview.contains(selected.anchorNode) || !preview.contains(selected.focusNode)) return;
+      const view = workspace.getLeavesOfType('markdown').find(l => l.view.contentEl?.contains(preview))?.view;
+      const file = view?.file, quote = selected.toString().trim();
+      if (view?.getMode?.() !== 'preview' || !this.notes.entries.has(file?.path)) return;
+      menuAt(e, [['引用并继续', 'arrow-right', () => this.quote(file, quote, 'continue')],
+        ['引用并分支', 'git-branch', () => this.quote(file, quote, 'branch')],
+        ['复制选文', 'copy', () => navigator.clipboard.writeText(quote)]]);
+    }, true);
+    enableReadingQuotes(document);
+    this.registerEvent(workspace.on('window-open', (_, win) => enableReadingQuotes(win.document)));
     this.preferences = new Preferences(this); this.addSettingTab(this.preferences);
     this.indexed = this.notes.index();
     const refreshAssets = () => {
@@ -196,6 +262,21 @@ export default class Wendaflow extends Plugin {
   remember(file) {
     if (this.settings.last === file.path) return;
     this.settings.last = file.path; void this.saveSettings().catch(() => tell('上次画布位置保存失败。'));
+  }
+  async quote(file, quote, kind) {
+    const entry = this.notes.entries.get(file.path), options = [];
+    if (!entry || !quote.trim()) return;
+    for (const item of await this.hub.list()) for (const n of item.doc?.nodes || []) {
+      if (n.noteId === entry.id && ['conversation', 'thought'].includes(n.type)) options.push({ file: item.file, id: n.id });
+    }
+    if (!options.length) throw Error('未找到对应的对话或文本节点。');
+    const choice = options.length === 1 ? options[0] : await dialog(this, '选择引用所在画布', close =>
+      options.map(o => <button className="wendaflow-line" key={o.file.path + o.id} onClick={() => close(o)}>{o.file.path}</button>));
+    if (!choice) return;
+    const board = await this.hub.open(choice.file), parent = board.node(choice.id);
+    if (!parent || (await this.notes.require(parent)).file !== file) throw Error('笔记关联已改变。');
+    const view = await this.openBoard(choice.file, parent.id);
+    await compose(this, board, { parent, quote, kind }, id => view.locate?.(id));
   }
   async newBoard() {
     const name = await inputDialog(this, '新建画布', '画布名称', '', '新建');

@@ -1,5 +1,6 @@
 import { crc32 } from '../../src/canvas/zip.mjs';
-import { decode, encode, frozenPoint, inDir, newCanvas, safeName, uid, vaultPath } from './document.mjs';
+import { displayTitle, shortText, cardName } from './summary.mjs';
+import { decode, encode, routes, frozenPoint, inDir, newCanvas, safeName, uid, vaultPath } from './document.mjs';
 import { makeNote, noteInfo, setProperty, stateFromWeb } from './markdown.mjs';
 import { clamp, edgeType, tree } from './graph.mjs';
 import { cardKey, digest } from './local.mjs';
@@ -147,14 +148,14 @@ export async function previewImport(hub, { payload, label }, reserved = []) {
       target.edgeKind = edgeType(n.edgeKind);
       if (!['trunk', 'continue', 'branch'].includes(n.edgeKind)) warnings.push(title + ' 旧边未标注，按分支保留。');
     } else if (n.parentId) warnings.push(title + ' 父节点无法定位，改为独立入口。');
-    let fileTitle = title, suffix = 1;
-    while (used.has(fileTitle.toLowerCase())) fileTitle = title + ' ' + (++suffix);
-    used.add(fileTitle.toLowerCase());
+    target.summary = shortText(title);
+    if (copy) target.route = n.route;
     target.noteId = ref.noteId;
-    ref.path = target.path = inDir(folder, fileTitle + '.md');
+    ref.path = target.path = inDir(folder, ref.noteId + '.md');
     if (copy) {
       const { entry, issue } = await hub.notes.find(n, true);
       if (!entry || issue) throw Error('画布副本有缺失或冲突的关联笔记，无法安全复制。');
+      target.summary = displayTitle(n, entry);
       files.push({ path: target.path, raw: setProperty(entry.raw, 'wf-id', ref.noteId), noteId: ref.noteId });
       if (type === 'conversation') {
         const old = hub.journal.get(copy.id, n.id);
@@ -203,7 +204,16 @@ export async function previewImport(hub, { payload, label }, reserved = []) {
     files.push({ path: target.path, noteId: ref.noteId, raw: makeNote(ref.noteId, type, text(n.title) || title,
       sections.filter(Boolean).join('\n\n'), stateFromWeb(n.understanding)) });
   }
-  tree(board.nodes);
+  board.counters = routes(board.nodes, tree(board.nodes), copy?.counters);
+  const noteFiles = new Map(files.filter(f => f.noteId).map(f => [f.noteId, f]));
+  for (const [i, n] of board.nodes.entries()) {
+    if (!n.noteId) continue;
+    const label = cardName(name, n.route, n.summary);
+    let path = saved?.mapping?.[i]?.path || inDir(folder, label + '.md'), suffix = 1;
+    while (used.has(path.toLowerCase())) path = inDir(folder, label + ' ' + (++suffix) + '.md');
+    used.add(path.toLowerCase());
+    mapping.get(source[i].id).path = noteFiles.get(n.noteId).path = n.path = vaultPath(path);
+  }
   const filePath = inDir(folder, name + '.wflow');
   const entries = [...mapping.values()];
   const manifest = { version: 1, key, id: board.id, folder, path: filePath, mapping: entries, warnings,

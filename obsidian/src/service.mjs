@@ -11,13 +11,6 @@ export function effortFor(model, choices = {}) {
   if (allowed.includes(saved)) return saved;
   return allowed.includes(model?.defaultReasoningEffort) ? model.defaultReasoningEffort : undefined;
 }
-export function workspaceContainsVault(workspace, vault) {
-  const within = (base, dir) => {
-    const rel = path.relative(base, dir);
-    return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
-  };
-  return within(workspace, vault) || within(vault, workspace);
-}
 export async function workspacePath(value) {
   if (!value?.trim()) return '';
   if (!path.isAbsolute(value.trim())) throw Error('请输入绝对目录路径，或清空工作区。');

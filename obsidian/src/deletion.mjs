@@ -5,7 +5,7 @@ import { editors } from './notes.mjs';
 
 // Inspect both snapshots. An unsaved change in another view must never make a
 // file that is still referenced by the saved canvas eligible for trash.
-async function references(hub, excluding, ids) {
+export async function references(hub, excluding, ids) {
   const shared = new Set();
   let incomplete = false;
   for (const file of hub.files()) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { realpath } from 'node:fs/promises';
 import { lab } from './lab.mjs';
-import { DesktopService, effortFor, workspaceContainsVault, diagnostic } from '../src/service.mjs';
+import { DesktopService, effortFor, diagnostic } from '../src/service.mjs';
 import { Questions } from '../src/questions.mjs';
 import { uid } from '../src/document.mjs';
 import { marker, noteInfo } from '../src/markdown.mjs';
@@ -83,7 +83,7 @@ test('A05/A06 exact base, no note data, concurrent siblings in one app-server, m
   const head = board.card(parent.id).head;
   const a = await board.create({ parentId: parent.id, kind: 'branch' });
   const b = await board.create({ parentId: parent.id, kind: 'continue' });
-  const file = vault.getFileByPath(parent.path); file.raw += 'private edit'; await notes.refresh(file);
+  const file = vault.getFileByPath(board.node(parent.id).path); file.raw += 'private edit'; await notes.refresh(file);
   const one = send(a, 'question A');
   const two = send(b, 'question B', { model: 'other', effort: 'low' });
   const [qa, qb] = await Promise.all([wait('question A'), wait('question B')]);
@@ -96,7 +96,7 @@ test('A05/A06 exact base, no note data, concurrent siblings in one app-server, m
   const actual = calls.filter(c => c.method === 'turn/start');
   assert.deepEqual(actual.map(c => c.params.input[0].text).sort(), ['initial', 'question A', 'question B']);
   assert.deepEqual(actual.map(c => c.params.model).sort(), [model, model, 'other']);
-  assert.match(vault.getFileByPath(a.path).raw, /answer A/); assert.doesNotMatch(vault.getFileByPath(a.path).raw, /answer B/);
+  assert.match(vault.getFileByPath(board.node(a.id).path).raw, /answer A/); assert.doesNotMatch(vault.getFileByPath(board.node(a.id).path).raw, /answer B/);
   assert.notEqual(board.card(a.id).head.threadId, board.card(b.id).head.threadId);
 });
 
@@ -105,9 +105,9 @@ test('A07 generating while editing and moving, failed save retried without anoth
   const n = await board.create({});
   const request = send(n, 'new question');
   const run = await wait('new question');
-  const file = vault.getFileByPath(n.path);
+  const file = vault.getFileByPath(board.node(n.id).path);
   file.raw += '[[manual]] ![[a.png]]';
-  vault.move(file, 'Moved.md'); notes.forget(n.path); await notes.refresh(file); board.syncPaths();
+  vault.move(file, 'Moved.md'); notes.forget(board.node(n.id).path); await notes.refresh(file); board.syncPaths();
   vault.failed.add(file.path); run.finish('final answer');
   await assert.rejects(request, /未保存/);
   const state = questions.info(board, n);
@@ -157,8 +157,8 @@ test('A07 a divergent disk copy blocks editor writes and a resolved retry only p
 test('A07 deleted notes are not recreated, partial journal recovery remains independent of the CLI', async t => {
   const { questions, board, vault, notes, wait, send } = await setup(t);
   const n = await board.create({}); const request = send(n, 'delete'); const run = await wait('delete');
-  await vault.trash(vault.getFileByPath(n.path), false); notes.forget(n.path); run.finish('recoverable');
-  await assert.rejects(request, /未保存/); assert.equal(vault.getFileByPath(n.path), null);
+  await vault.trash(vault.getFileByPath(board.node(n.id).path), false); notes.forget(n.path); run.finish('recoverable');
+  await assert.rejects(request, /未保存/); assert.equal(vault.getFileByPath(board.node(n.id).path), null);
   const recovered = await vault.create('replacement.md', '# mine');
   await notes.reconnect(n, recovered.path);
   await questions.persist(board, n);
@@ -190,7 +190,6 @@ test('A11 native approval requests are scoped by turn, reviewer and workspace', 
   assert.ok(starts.some(p => p.approvalsReviewer === 'auto_review' && p.approvalPolicy === 'on-request'));
   assert.ok(starts.some(p => p.sandbox === 'danger-full-access' && p.approvalPolicy === 'never'));
   assert.equal(effortFor(service.models[0], { [model]: 'max' }), 'medium');
-  assert.equal(workspaceContainsVault(dir, dir), true);
   active.forEach(r => r.finish('ok')); await Promise.all(jobs);
 });
 

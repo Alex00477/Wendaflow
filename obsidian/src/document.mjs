@@ -7,10 +7,10 @@ export const inDir = (path, name) => [path, name].filter(Boolean).join('/');
 export const DEFAULT_DIR = 'Wendaflow';
 const reserved = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?:\.|$)/i;
 
-export function safeName(value, fallback = '未命名') {
+export function safeName(value, fallback = '未命名', limit = 56) {
   const clean = String(value ?? '').normalize('NFC').replace(/[\u0000-\u001f<>:"/\\|?*#^\[\]]/g, ' ')
     .replace(/\s+/g, ' ').trim().replace(/^\.+/, '');
-  const name = Array.from(clean).slice(0, 56).join('').replace(/[ .]+$/, '') || fallback;
+  const name = Array.from(clean).slice(0, limit).join('').replace(/[ .]+$/, '') || fallback;
   return reserved.test(name) ? '_' + name : name;
 }
 
@@ -38,6 +38,9 @@ function checkedNode(n) {
     node.noteId = n.noteId;
     node.path = vaultPath(n.path);
   }
+  if (validRoute(n.route)) node.route = n.route;
+  if (typeof n.summary === 'string' && n.summary) node.summary = safeName(n.summary);
+  if (n.untitled === true) node.untitled = true;
   if (n.parentId) {
     if (!isId(n.parentId) || !['branch', 'trunk', 'continue'].includes(n.edgeKind)) throw Error('连线无效。');
     node.parentId = n.parentId;
@@ -46,6 +49,37 @@ function checkedNode(n) {
   for (const key of ['height', 'measured']) if (finite(n[key]) && n[key] > 0) node[key] = clamp(n[key], 100, 3600);
   for (const key of ['folded', 'pinned']) if (n[key] === true) node[key] = true;
   return node;
+}
+
+const validRoute = value => typeof value === 'string' && /^(?:0|[1-9][0-9]{0,8}(?:-[1-9][0-9]{0,8})*)$/.test(value);
+export function nextRoute(counters, parent, kind) {
+  const path = parent?.route || '0';
+  if (!parent || kind !== 'branch') return path;
+  const index = (counters[path] || 0) + 1;
+  if (index > 999999999) throw Error('该层分支编号已用尽。');
+  counters[path] = index;
+  return path === '0' ? String(index) : path + '-' + index;
+}
+
+// A high-water mark survives deletion and undo. Legacy nodes are numbered
+// in file order, resolving ancestors first even for reordered imports.
+export function routes(nodes, graph, previous) {
+  const counters = {};
+  for (const [route, value] of Object.entries(previous || {})) {
+    if (validRoute(route) && Number.isSafeInteger(value) && value > 0) counters[route] = value;
+  }
+  for (const n of nodes) if (n.route && n.route !== '0') {
+    const parts = n.route.split('-');
+    const index = Number(parts.pop()), key = parts.join('-') || '0';
+    counters[key] = Math.max(counters[key] || 0, index);
+  }
+  for (const node of nodes) {
+    if (node.type === 'group' || node.route) continue;
+    const missing = [];
+    for (let n = node; n && !n.route; n = graph.byId.get(n.parentId)) missing.push(n);
+    for (const n of missing.reverse()) n.route = nextRoute(counters, graph.byId.get(n.parentId), n.edgeKind);
+  }
+  return counters;
 }
 
 // Whitelist the on-disk contract. Never serialize a React object, model request,
@@ -59,7 +93,7 @@ export function documentOf(doc) {
   if (new Set(nodes.map(n => n.id)).size !== nodes.length) throw Error('同一画布中发现重复节点标识。');
   const graph = tree(nodes);
   if (nodes.some(n => n.parentId && (n.type === 'group' || graph.byId.get(n.parentId)?.type === 'group'))) throw Error('分组不能作为对话父节点。');
-  return { ...newCanvas(doc.name, doc.id), revision: doc.revision, nodes,
+  return { ...newCanvas(doc.name, doc.id), revision: doc.revision, nodes, counters: routes(nodes, graph, doc.counters),
     viewport: { x: viewport.x, y: viewport.y, zoom: fitZoom(viewport.zoom) } };
 }
 export const encode = doc => JSON.stringify(documentOf(doc), null, 2) + '\n';

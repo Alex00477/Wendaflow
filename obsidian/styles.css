@@ -95,7 +95,10 @@
 .wendaflow-figure.is-standalone { display: flex; flex-direction: column; height: 100%; margin: 0; }
 .wendaflow-figure-bar { gap: 1px; background: var(--background-secondary); padding: 3px; flex-wrap: wrap; }
 .wendaflow-figure-bar button { font-size: 11px; padding: 2px 4px !important; }
-.wendaflow-figure-bar button[draggable] { cursor: grab; }
+.wendaflow-figure-bar [data-wf-handle] { cursor: grab; touch-action: none; user-select: none; }
+.wendaflow-figure-bar [data-wf-handle]:active { cursor: grabbing; background: var(--background-modifier-active-hover); }
+.wendaflow-note-figure { min-width: 0; --wf-line: var(--background-modifier-border); }
+.wendaflow-note-figure img { border: none; }
 .wendaflow-figure-scroll { max-height: 290px; overflow: auto; overscroll-behavior: contain; background: #fff; color-scheme: light; }
 .wendaflow-figure.is-standalone .wendaflow-figure-scroll { max-height: none; flex: 1; }
 .wendaflow-figure-scroll img { max-width: none !important; max-height: none !important; display: block; cursor: grab; object-fit: fill; margin: 0; }
@@ -149,3 +152,10 @@
   .wendaflow-dock { bottom: 8px; inset-inline: 8px; flex-wrap: wrap; }
   .wendaflow-library-button .brand-mark { display: none; }
 }
+
+.wendaflow-card .wendaflow-content :is(img,svg,.image-embed) { -webkit-user-drag: none; user-select: none; cursor: grab; }
+.wendaflow-reference pre, .wendaflow-results { max-height: 16vh; overflow: auto; }
+.wendaflow-quote-bar { padding: 6px; background: var(--background-secondary); }
+.wendaflow-presets { flex-wrap: wrap; }
+.wendaflow-presets select { max-width: 45%; }
+.wendaflow-panel .wendaflow-composer textarea { min-height: 100px; }

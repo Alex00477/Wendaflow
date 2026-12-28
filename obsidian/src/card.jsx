@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef } from 'react';
+import { displayTitle } from './summary.mjs';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from 'obsidian';
 import { AppIcon } from '../../src/components/icons.jsx';
 import { STATES, STATE_COLORS } from './markdown.mjs';
@@ -52,10 +53,16 @@ export function Card({ plugin, board, n, selected, branches, actions, revision }
   const ref = useRef(null), press = useRef({});
   const group = n.type === 'group', conversation = n.type === 'conversation';
   const { entry, issue } = group ? {} : plugin.notes.lookup(n);
-  const title = group ? n.label : entry?.title || n.path.split('/').at(-1).slice(0, -3);
+  const canBranch = conversation || n.type === 'thought';
+  const [selection, setSelection] = useState('');
+  const selectedText = () => {
+    const root = ref.current.querySelector('.wendaflow-content'), range = ref.current.ownerDocument.getSelection();
+    return range && root?.contains(range.anchorNode) && root.contains(range.focusNode) ? range.toString().trim() : '';
+  };
+  const title = displayTitle(n, entry);
   const { measure, begin, select, remove, compose, detach, renameGroup } = actions;
   const open = () => group ? renameGroup(n) : issue ? repair(plugin, board, n) : plugin.notes.open(n);
-  const branch = kind => compose({ parent: n, kind });
+  const branch = (kind, quote) => { setSelection(''); return compose({ parent: n, kind, quote }); };
   const add = [['继续', 'arrow-right', () => branch('continue')], ['分支', 'git-branch', () => branch('branch')]];
   const fold = () => board.patch(n.id, { folded: !n.folded });
   useLayoutEffect(() => {
@@ -72,17 +79,36 @@ export function Card({ plugin, board, n, selected, branches, actions, revision }
     attempt(open)();
   };
   const context = e => {
-    if (e.target.closest('a, input, select, textarea') || e.currentTarget.ownerDocument.getSelection()?.toString()) return;
+    const quote = canBranch && selectedText();
+    if (quote) return menuAt(e, [['引用并继续', 'arrow-right', () => branch('continue', quote)], ['引用并分支', 'git-branch', () => branch('branch', quote)],
+      ['复制选文', 'copy', () => navigator.clipboard.writeText(quote)]]);
+    if (e.target.closest('a, input, select, textarea')) return;
     if (!selected) select(n.id, false);
     menuAt(e, [group ? ['重命名', 'pencil', open] : [issue ? '检查关联' : '打开笔记', 'file-text', open],
-      ...(conversation ? add : []), branches && [n.folded ? '展开分支' : '收起分支', 'git-branch', fold],
+      ...(canBranch ? add : []), branches && [n.folded ? '展开分支' : '收起分支', 'git-branch', fold],
       !group && ['恢复自动高度', 'move-vertical', () => board.patch(n.id, { height: undefined })],
       '-', ['删除所选节点…', 'trash-2', () => remove(n.id, selected), true]]);
   };
   return <article ref={ref} style={style} data-node-id={n.id} data-type={n.type}
     className={'wendaflow-card' + (selected ? ' is-selected' : '') + (group ? ' is-group' : '') + (n.height ? ' is-sized' : '')}
     onDoubleClick={dbl} onContextMenu={context}
+    onClickCapture={e => {
+      if (press.current.dragged && e.detail && e.target.closest('img,svg,.image-embed') && !e.target.closest('button')) {
+        e.preventDefault(); e.stopPropagation();
+      }
+    }}
+    onMouseUp={e => { if (canBranch && !e.target.closest('button')) setSelection(selectedText()); }}
+    onDragStartCapture={e => {
+      if (e.target.closest('[data-wf-handle]')) { e.preventDefault(); return; }
+      if (e.target.closest('.wendaflow-content') && (e.target.closest('img,svg,.image-embed') || e.target.querySelector('img,svg,.image-embed'))) {
+        e.preventDefault(); e.stopPropagation();
+      }
+    }}
     onPointerDown={e => {
+      if (e.button === 0 && e.target.closest('.wendaflow-content img,.wendaflow-content svg,.image-embed') && !e.target.closest('button')) {
+        press.current = { x: e.clientX, y: e.clientY, dragged: false };
+        begin(e, 'move', n); return;
+      }
       if (e.button !== 0 || e.target.closest(control)) return;
       press.current = { x: e.clientX, y: e.clientY, dragged: false };
       if (e.target.closest('.wendaflow-card-head')) begin(e, 'move', n);
@@ -98,10 +124,14 @@ export function Card({ plugin, board, n, selected, branches, actions, revision }
     {!group && <div className="wendaflow-content">
       {issue && <div className="wendaflow-warning">{issue} · {n.path}<br/><button onClick={attempt(open)}>检查或重新关联</button></div>}
       {entry && <NoteBody app={plugin.app} entry={entry} standalone={n.type === 'diagram'} revision={revision}
-        detach={(language, source) => attempt(() => detach(language, source, { x: n.x + n.width + 132, y: n.y }))()}/>}
+        detach={(language, source, point) => attempt(() => detach(language, source, n.id, point))()}/>}
       {conversation && <Conversation plugin={plugin} board={board} n={n} compose={compose} disabled={!!issue}/>}
     </div>}
-    {conversation && <button className="wendaflow-port" aria-label="继续或分支" title="继续或分支" onClick={e => menuAt(e, add)}>＋</button>}
+    {selection && <div className="wendaflow-quote-bar wendaflow-inline" onMouseDown={e => e.preventDefault()}>
+      <button onClick={attempt(() => branch('continue', selection))}>引用并继续</button>
+      <button onClick={attempt(() => branch('branch', selection))}>引用并分支</button>
+      <button aria-label="关闭引用" onClick={() => setSelection('')}>×</button></div>}
+    {canBranch && <button className="wendaflow-port" aria-label="继续或分支" title="继续或分支" onClick={e => menuAt(e, add)}>＋</button>}
     <div className="wendaflow-resize" data-wf-control="resize" title="拖动调整大小" onPointerDown={e => begin(e, 'size', n)}/>
   </article>;
 }

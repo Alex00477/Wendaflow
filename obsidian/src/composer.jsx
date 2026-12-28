@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PERMISSIONS, permissionValue } from './permissions.mjs';
-import { frozenPoint } from './document.mjs';
+import { TextInput, Presets } from './inputs.jsx';
 import { effortFor, workspacePath } from './service.mjs';
 import { attempt, confirmAction, dialog, inputDialog, messageOf, tell, useStore } from './dialogs.jsx';
 import { pendingText } from './questions.mjs';
@@ -22,27 +22,28 @@ async function material(file) {
   return { name: file.name, text: new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()) };
 }
 
-function Composer({ plugin, board, node, parent, kind, close, initial }) {
+function Composer({ plugin, board, node, parent, kind, close, initial, quote: selectedText, asText }) {
   const { settings, questions, service } = plugin;
   useStore(service);
-  const [title, setTitle] = useState('');
+  const [isText, switchTab] = useState(!!asText), [content, setContent] = useState('');
+  const [quote, setQuote] = useState(selectedText || (node && board.card(node.id)?.quote) || '');
   const [prompt, setPrompt] = useState(initial || (node && board.card(node.id)?.draft) || '');
   const [choice, setChoice] = useState(settings.model);
   const [levels, setLevels] = useState(settings.efforts);
   const [workspace, setWorkspace] = useState('');
   const [permission, setPermission] = useState(permissionValue(settings.permission)), [picking, setPicking] = useState(false);
   const [files, setFiles] = useState([]), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const draft = useRef(prompt);
+  const draft = useRef({ prompt, quote });
   const selected = service.models.find(m => m.value === choice) || (!choice ? service.models.find(m => m.isDefault) || service.models[0] : null);
   const effort = effortFor(selected, levels);
-  const parentState = parent && board.card(parent.id);
+
   useEffect(() => {
     if (!node) return;
-    draft.current = prompt;
-    const timer = setTimeout(() => questions.draft(board, node, prompt).catch(() => setError('草稿未保存，请检查本机存储。')), 300);
+    draft.current = { prompt, quote };
+    const timer = setTimeout(() => questions.draft(board, node, prompt, quote).catch(() => setError('草稿未保存，请检查本机存储。')), 300);
     return () => clearTimeout(timer);
-  }, [prompt]);
-  useEffect(() => () => { if (node) void questions.draft(board, node, draft.current).catch(() => {}); }, []);
+  }, [prompt, quote]);
+  useEffect(() => () => { if (node) void questions.draft(board, node, draft.current.prompt, draft.current.quote).catch(() => {}); }, []);
   const choose = async () => {
     setPicking(true);
     try { const folder = await chooseFolder(); if (folder) setWorkspace(folder); }
@@ -52,28 +53,31 @@ function Composer({ plugin, board, node, parent, kind, close, initial }) {
     if (busy) return;
     setBusy(true); setError('');
     try {
+      if (isText) return close({ type: 'thought', content: [quote, content].filter(Boolean).join('\n\n'), base: board.inherited(parent) });
       if (send && (!prompt.trim() || !selected || service.phase !== 'ready')) throw Error('请输入问题并选择当前可用的 CLI 模型。');
       const path = send ? await workspacePath(workspace) : '';
       const attachments = send ? await Promise.all(files.map(material)) : [];
       let base = null;
       if (parent) {
-        const card = board.card(parent.id);
-        if (card?.phase === 'legacy' || !card) throw Error('此卡缺少已完成的原生轮次。请另建独立根卡。');
-        base = frozenPoint(card);
-        if (!base && !await confirmAction(plugin, '没有可继承的已完成轮次',
+        base = board.inherited(parent);
+        if (parent.type !== 'thought' && !base && !await confirmAction(plugin, '没有可继承的已完成轮次',
           '子卡将从空上下文开始。即使父卡稍后收到回答，继承点也不会改变。', '从空上下文开始')) return;
       }
       if (send) {
         settings.permission = permission; settings.model = selected.value; settings.efforts = levels;
         await plugin.saveSettings();
       }
-      close({ send, title, text: prompt.trim(), base, model: selected?.value, effort, workspace: path, permission, attachments });
+      close({ send, quote, text: prompt.trim(), base, model: selected?.value, effort, workspace: path, permission, attachments });
     } catch (e) { setError(messageOf(e)); }
     finally { setBusy(false); }
   }
   return <form className="wendaflow-composer" onSubmit={e => { e.preventDefault(); void submit(true); }}>
-    {parent && <small>{kind === 'branch' ? '分支自' : '继续自'}「{plugin.notes.lookup(parent).entry?.title}」 · {frozenPoint(parentState) ? '只继承创建时的原生轮次' : '暂无已完成轮次'}</small>}
-    {!node && <input aria-label="卡片标题" placeholder="标题，可留空使用首问摘要" value={title} onChange={e => setTitle(e.target.value)}/>}
+    {parent && <small>{kind === 'branch' ? '分支自' : '继续自'}「{parent.summary || plugin.notes.lookup(parent).entry?.title}」 · {board.inherited(parent) ? '只继承创建时的原生轮次' : '暂无已完成轮次'}</small>}
+    {!node && <div className="wendaflow-tabs">{['对话节点', '文本节点'].map((tab,i) => <button type="button" key={tab}
+      className={isText === !!i ? 'is-active' : ''} aria-pressed={isText === !!i} onClick={() => switchTab(!!i)}>{tab}</button>)}</div>}
+    {quote && <div className="wendaflow-reference"><button type="button" onClick={() => setQuote('')}>移除引用</button><pre>{quote}</pre></div>}
+    <Presets plugin={plugin} use={isText ? setContent : setPrompt}/>
+    {isText ? <TextInput plugin={plugin} text={content} setText={setContent}/> : <>
     <textarea value={prompt} autoFocus rows={5} placeholder="输入这张卡的第一个问题…" onChange={e => setPrompt(e.target.value)}
       onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(true); } }}/>
     <div className="wendaflow-fields"><label>CLI 模型<select value={selected?.value || ''} onChange={e => setChoice(e.target.value)}>
@@ -95,13 +99,15 @@ function Composer({ plugin, board, node, parent, kind, close, initial }) {
     <details><summary>本次材料{files.length ? ' · ' + files.length + ' 份材料' : ''}</summary>
       <input type="file" multiple onChange={e => setFiles([...e.target.files])}/>
     </details>
-    <small>仅发送问题、明确选择的材料和原生历史。卡片正文不会自动加入。</small>
+    <small>连续文本节点、引用、问题及所选材料将随原生上下文发送。编辑后的对话笔记不会自动加入。</small>
     {service.phase !== 'ready' && <div className="wendaflow-inline"><small>{service.message}</small>
       <button type="button" onClick={attempt(() => service.reconnect())}>重连</button></div>}
+    </>}
     {error && <p className="wendaflow-warning">{error}</p>}
     <div className="wendaflow-actions"><button type="button" onClick={() => close(null)}>取消</button>
+      {isText ? <button className="mod-cta" type="submit" disabled={busy}>创建文本节点</button> : <>
       {!node && <button type="button" disabled={busy} onClick={() => submit(false)}>{prompt.trim() ? '先存草稿' : '先建空卡'}</button>}
-      <button type="submit" disabled={busy || !prompt.trim() || !selected || service.phase !== 'ready'} className="mod-cta">{node ? '发送' : '创建并发送'}</button></div>
+      <button type="submit" disabled={busy || !prompt.trim() || !selected || service.phase !== 'ready'} className="mod-cta">{node ? '发送' : '创建并发送'}</button></>}</div>
   </form>;
 }
 
@@ -109,16 +115,10 @@ export async function compose(plugin, board, options, focus) {
   const { parent, node, kind, x, y } = options;
   void plugin.service.ensure().catch(() => {});
   if (node && !plugin.questions.info(board, node).canSend) throw Error('这张卡不能再次发送，请从＋创建子卡。');
-  if (parent && (!board.card(parent.id) || board.card(parent.id).phase === 'legacy')) {
-    if (await confirmAction(plugin, '原生历史不可用', '旧笔记仍可阅读和编辑。要从空上下文新建独立根卡吗？', '新建独立根卡')) {
-      return compose(plugin, board, { x: parent.x + parent.width + 132, y: parent.y }, focus);
-    }
-    return;
-  }
   const title = node ? '首次提问' : parent ? (kind === 'branch' ? '分支' : '继续') : '新建问题';
   const input = await dialog(plugin, title, close => <Composer {...options} plugin={plugin} board={board} close={close}/>);
   if (!input) return;
-  const target = node || await board.create({ parentId: parent?.id, kind, x, y, title: input.title, question: input.text, base: input.base });
+  const target = node || await board.create({ parentId: parent?.id, kind, x, y, type: input.type, content: input.content, quote: input.quote, question: input.text, base: input.base });
   if (!node) focus(target.id);
   if (input.send) await plugin.questions.send(board, target, input);
 }
