@@ -55,9 +55,9 @@
 
 ## 快速开始
 
-**Obsidian 桌面插件**　[下载 Wendaflow 1.0.0](docs/obsidian/downloads/wendaflow-obsidian-1.0.0.zip) · [安装与使用](obsidian/README.md) · [实现与恢复说明](docs/obsidian/implementation-v1.0.md) · [验收报告](docs/obsidian/acceptance-v1.0.md)
+**Obsidian 桌面插件**　[下载 Wendaflow 1.1.0](docs/obsidian/downloads/wendaflow-obsidian-1.1.0.zip) · [安装与使用](obsidian/README.md) · [升级与验收报告](docs/obsidian/acceptance-v1.1.md)
 
-解压后将整个 `wendaflow` 目录放进笔记库的 `.obsidian/plugins/`，重启 Obsidian 后在第三方插件列表中手动启用。插件可独立运行，双击卡片即可编辑对应的 Markdown 笔记。提问需要本机已登录的 Codex CLI。以下为网页版的使用说明。
+首次安装时，解压后将整个 `wendaflow` 目录放进笔记库的 `.obsidian/plugins/`，在第三方插件列表中启用。升级时保留 `data.json`，替换发行文件后重新加载插件。双击卡片即可编辑 Markdown 笔记。提问需要本机已登录的 Codex CLI，默认「完全访问权限」允许读写本机文件和联网，发送前可改选「请求批准」或「帮我批准」。以下为网页版的使用说明。
 
 **在线体验：** [公开网页版](https://wendaflow.qnjyxh.xyz/app/)（每位访客自行配置模型密钥，画布保存在当前浏览器；本地行动执行器需在本机运行）。
 
